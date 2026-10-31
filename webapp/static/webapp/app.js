@@ -583,7 +583,24 @@
     gate: loadGateRecent, canteen: loadCanteenRecent,
   };
 
+  const activeQrScanners = new Map();
+  function stopQrScanner(formId, statusText = "Scanner stopped.") {
+    const scanner = activeQrScanners.get(formId);
+    if (scanner) {
+      clearTimeout(scanner.timer);
+      scanner.stream.getTracks().forEach(track => track.stop());
+      scanner.video.srcObject = null;
+      scanner.video.hidden = true;
+      activeQrScanners.delete(formId);
+    }
+    const button = $(`[data-qr-start="${formId}"]`);
+    if (button) button.textContent = "Start QR Scan";
+    const status = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-status`);
+    if (status && statusText) status.textContent = statusText;
+  }
+
   function openPage(name) {
+    for (const formId of activeQrScanners.keys()) stopQrScanner(formId);
     pages.forEach(p => { p.hidden = p.id !== `page-${name}`; });
     $$(".navitem").forEach(b => b.classList.toggle("active", b.dataset.page === name));
     const bc = $("#header-breadcrumb");
@@ -591,8 +608,6 @@
     closeSidebar();
     try { sessionStorage.setItem("wf-page", name); } catch {}
     loaders[name]?.();
-    if (name === "gate") setTimeout(() => $('#gate-form input[name="barcode"]')?.focus(), 30);
-    if (name === "canteen") setTimeout(() => $('#canteen-form input[name="barcode"]')?.focus(), 30);
   }
 
   $$("[data-page]").forEach(b => b.addEventListener("click", () => openPage(b.dataset.page)));
@@ -603,6 +618,27 @@
   $("#worker-search")?.addEventListener("input", debounce(() => { workerPage = 1; loadWorkers(); }, 250));
   $("#visitor-search")?.addEventListener("input", debounce(() => { visitorPage = 1; loadVisitors(); }, 250));
   $("#visitor-status")?.addEventListener("change", () => { visitorPage = 1; loadVisitors(); });
+  $("#worker-filter-reset")?.addEventListener("click", () => {
+    $("#worker-search").value = "";
+    workerPage = 1;
+    loadWorkers();
+  });
+  $("#visitor-filter-reset")?.addEventListener("click", () => {
+    $("#visitor-search").value = "";
+    $("#visitor-status").value = "";
+    visitorPage = 1;
+    loadVisitors();
+  });
+  $("#gate-filter-reset")?.addEventListener("click", () => {
+    ["#gate-date", "#gate-result-filter", "#gate-event-filter", "#gate-type-filter", "#gate-presence-filter"]
+      .forEach(selector => { $(selector).value = ""; });
+    loadGateHistory();
+  });
+  $("#canteen-filter-reset")?.addEventListener("click", () => {
+    ["#canteen-date", "#canteen-result-filter", "#canteen-type-filter"]
+      .forEach(selector => { $(selector).value = ""; });
+    loadCanteenHistory();
+  });
   $("#gate-date")?.addEventListener("change", loadGateHistory);
   $("#gate-result-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-event-filter")?.addEventListener("change", loadGateHistory);
@@ -635,27 +671,85 @@
     box.append(controls);
   }
 
-  /* ---- Barcode scanner auto-submit ---- */
+  /* ---- Camera QR scanners ---- */
   for (const formId of ["gate-form", "canteen-form"]) {
-    const form = $(`#${formId}`), input = $('input[name="barcode"]', form);
-    if (!input) continue;
-    let times = [], timer, lastCode = "", lastAt = 0;
-    input.addEventListener("keydown", (e) => {
-      const now = Date.now();
-      if (e.key === "Enter") { times = []; return; }
-      if (e.key.length !== 1) return;
-      times = times.filter(t => now - t < 1000);
-      times.push(now);
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const value = input.value.trim();
-        const span = times.length > 1 ? times.at(-1) - times[0] : Infinity;
-        if (value.length >= 4 && times.length >= 4 && span < 500 &&
-            !(lastCode === value && Date.now() - lastAt < 1000)) {
-          lastCode = value; lastAt = Date.now(); times = [];
-          form.requestSubmit();
+    const form = $(`#${formId}`);
+    const button = $(`[data-qr-start="${formId}"]`);
+    const video = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-preview`);
+    const status = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-status`);
+    const input = $('input[name="qr_code"]', form);
+    button?.addEventListener("click", async () => {
+      if (activeQrScanners.has(formId)) {
+        stopQrScanner(formId);
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status.textContent = "Camera access is unavailable. Open this app in a secure browser context.";
+        return;
+      }
+      button.disabled = true;
+      status.textContent = "Starting camera…";
+      let stream;
+      try {
+        let detector = null;
+        if ("BarcodeDetector" in window) {
+          try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch {}
         }
-      }, 140);
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        video.srcObject = stream;
+        video.hidden = false;
+        await video.play();
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        const scanner = { stream, video, timer: null, detector };
+        activeQrScanners.set(formId, scanner);
+        button.textContent = "Stop QR Scan";
+        status.textContent = detector
+          ? "Point the camera at the ID card QR code."
+          : "Point the camera at the QR code. Using the compatible QR decoder.";
+        button.disabled = false;
+        const scanFrame = async () => {
+          if (!activeQrScanners.has(formId)) return;
+          try {
+            let value = "";
+            if (detector) {
+              const codes = await detector.detect(video);
+              value = codes.find(code => code.rawValue)?.rawValue?.trim() || "";
+            } else if (video.videoWidth && video.videoHeight) {
+              const scale = Math.min(1, 800 / video.videoWidth);
+              canvas.width = Math.round(video.videoWidth * scale);
+              canvas.height = Math.round(video.videoHeight * scale);
+              context.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.72));
+              if (blob) {
+                const frame = new FormData();
+                frame.append("frame", blob, "qr-frame.jpg");
+                const decoded = await api("/api/qr/decode", { method: "POST", body: frame });
+                value = decoded?.qr_code?.trim() || "";
+              }
+            }
+            if (value) {
+              input.value = value;
+              stopQrScanner(formId, "QR code detected. Processing scan…");
+              form.requestSubmit();
+              return;
+            }
+          } catch (error) {
+            if (error.message?.includes("QR camera")) status.textContent = error.message;
+          }
+          scanner.timer = setTimeout(scanFrame, detector ? 180 : 350);
+        };
+        scanFrame();
+      } catch (error) {
+        stream?.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+        video.hidden = true;
+        status.textContent = error?.name === "NotAllowedError"
+          ? "Camera permission was denied. Allow camera access and try again."
+          : "Could not start the camera. Check that a camera is available.";
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 
@@ -915,9 +1009,9 @@
   $("#gate-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const barcode = new FormData(form).get("barcode");
+    const qrCode = new FormData(form).get("qr_code");
     try {
-      const result = await api("/api/gate/scan", { method: "POST", body: JSON.stringify({ barcode }) });
+      const result = await api("/api/gate/scan", { method: "POST", body: JSON.stringify({ qr_code: qrCode }) });
       renderGateResult(result);
       beep(result.accepted);
       form.reset();
@@ -1124,7 +1218,7 @@
     try {
       const result = await api("/api/canteen/scan", {
         method: "POST",
-        body: JSON.stringify({ barcode: new FormData(form).get("barcode") }),
+        body: JSON.stringify({ qr_code: new FormData(form).get("qr_code") }),
       });
       renderCanteenResult(result);
       beep(result.accepted);

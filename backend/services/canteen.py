@@ -50,17 +50,17 @@ def _record(db, person_id, person_type, business_date, scan_ts, gate_entry_id,
     return txn
 
 
-def process_scan(db: Session, barcode: str, operator_id: int | None) -> CanteenResult:
+def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenResult:
     """Process a canteen scan for an active worker or visitor with today's gate entry."""
-    barcode = barcode.strip().upper()
-    if not barcode:
+    qr_code = qr_code.strip().upper()
+    if not qr_code:
         return CanteenResult(False, "INVALID_ID")
 
     scan_ts = now_local()
     business_date = scan_ts.date()
 
     # Resolve worker first, then visitor. IDs are case-insensitive to accommodate scanner case settings.
-    worker = db.scalar(select(Worker).where(Worker.worker_id == barcode))
+    worker = db.scalar(select(Worker).where(Worker.worker_id == qr_code))
     if worker:
         person_id, person_type = worker.worker_id, "WORKER"
         person = _person_worker(worker)
@@ -70,9 +70,9 @@ def process_scan(db: Session, barcode: str, operator_id: int | None) -> CanteenR
                     "REJECTED", "WORKER_NOT_ELIGIBLE")
             return CanteenResult(False, "WORKER_NOT_ELIGIBLE", person)
     else:
-        visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == barcode))
+        visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == qr_code))
         if not visitor:
-            _record(db, barcode, "UNKNOWN", business_date, scan_ts, None, operator_id,
+            _record(db, qr_code, "UNKNOWN", business_date, scan_ts, None, operator_id,
                     "REJECTED", "PERSON_NOT_FOUND")
             return CanteenResult(False, "PERSON_NOT_FOUND")
 

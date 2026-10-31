@@ -56,7 +56,7 @@ def test_id_card_is_two_vertical_cr80_pages_and_has_expected_text(monkeypatch, t
     assert "Name" not in front and "CONTRACTOR" not in front
     assert "WORKER ID:" not in front and "ABB PLANT:" not in front
     assert w.worker_id in front and w.worker_no not in front
-    assert w.worker_no in back and w.worker_id in back and "02/01/2026" in back and "+91 98765 43211" in back
+    assert w.worker_no in back and w.worker_id not in back and "02/01/2026" in back and "+91 98765 43211" in back
     assert "Aadhaar" not in front+back
 
 def test_card_handles_long_names_without_dropping_text(monkeypatch, tmp_path):
@@ -91,26 +91,6 @@ def test_missing_official_logo_is_a_controlled_card_asset_error(monkeypatch, tmp
     monkeypatch.setattr(cards.settings,"logo_path",tmp_path/"missing.svg")
     w=SimpleNamespace(worker_id="WIR-TEST",worker_no="ABB-P3-W-1",name="Test",contractor_name="Test",joining_date=date(2026,1,2),contact_no="9876543210",emergency_contact="9876543211",photo_path="missing.jpg")
     with pytest.raises(CardAssetError): cards.card_pdf(w)
-
-def test_code128_barcode_decodes_to_exact_worker_id():
-    import zxingcpp
-    from PIL import Image, ImageDraw
-    from reportlab.graphics.barcode import code128
-    value="WIR-0123456789ABCDEF0123"
-    barcode=code128.Code128(value,barHeight=70,barWidth=1.3,humanReadable=False,quiet=True)
-    barcode._calculate()
-    module_px,quiet_modules,height=4,60,160
-    quiet=quiet_modules*module_px
-    units=sum(ord(char.upper())-ord("A")+1 for char in barcode.decomposed)
-    image=Image.new("RGB",(units*module_px+2*quiet,height),"white")
-    draw=ImageDraw.Draw(image); x=quiet
-    for char in barcode.decomposed:
-        width=(ord(char.upper())-ord("A")+1)*module_px
-        if char.isupper(): draw.rectangle((x,0,x+width-1,height-1),fill="black")
-        x+=width
-    decoded=zxingcpp.read_barcode(image)
-    assert decoded is not None and str(decoded.format)=="Code 128"
-    assert decoded.text==value
 
 def test_canteen_schema_migration_preserves_worker_transactions():
     from sqlalchemy import create_engine

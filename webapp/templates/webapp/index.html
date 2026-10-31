@@ -248,6 +248,7 @@
                 <input id="worker-search" placeholder="Search by worker name…" type="search">
               </div>
             </div>
+            <button class="btn btn-secondary btn-sm" id="worker-filter-reset" type="button">Reset filters</button>
             <button class="btn btn-secondary btn-sm" data-refresh="workers">
               <svg viewBox="0 0 20 20" fill="currentColor" width="14" height="14"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
               Refresh
@@ -274,20 +275,19 @@
           <div class="page-header-text">
             <div class="eyebrow">ABB Plant 3 · Gate Management</div>
             <h1 class="page-title">Gate Entry &amp; Exit</h1>
-            <p class="page-subtitle">Scan or enter a worker or visitor identity code.</p>
+            <p class="page-subtitle">Scan a worker or visitor ID QR code.</p>
           </div>
         </div>
         <div class="scanner-grid">
           <div>
             <form class="scan-panel" id="gate-form">
+              <input type="hidden" name="qr_code">
+              <video class="qr-preview" id="gate-qr-preview" playsinline muted hidden></video>
               <div class="scan-input-row">
-                <div class="scan-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 8v8M12 8v8M17 8v8"/></svg>
-                </div>
-                <input class="scan-input" name="barcode" required maxlength="120" autocomplete="off" autofocus placeholder="Scan barcode or type ID…">
-                <button class="btn btn-primary scan-btn" type="submit">Process Scan</button>
+                <button class="btn btn-primary scan-btn qr-start" type="button" data-qr-start="gate-form">Start QR Scan</button>
+                <span class="qr-status" id="gate-qr-status" role="status" aria-live="polite">Use your camera to scan a QR code.</span>
               </div>
-              <p class="scan-hint">USB barcode scanners that send keystrokes and Enter are supported. IDs are case-insensitive.</p>
+              <p class="scan-hint">Only QR codes are accepted. Camera access is required.</p>
             </form>
             <div id="gate-result" class="result-card" aria-live="polite" style="display:none"></div>
           </div>
@@ -389,6 +389,7 @@
                 <option>Inactive</option>
               </select>
             </div>
+            <button class="btn btn-secondary btn-sm" id="visitor-filter-reset" type="button">Reset filters</button>
             <button class="btn btn-secondary btn-sm" data-refresh="visitors">Refresh</button>
           </div>
           <div class="table-wrap">
@@ -446,6 +447,7 @@
                 <option value="VISITORS_INSIDE">Visitors Inside</option>
               </select>
             </div>
+            <button class="btn btn-secondary btn-sm" id="gate-filter-reset" type="button">Reset filters</button>
           </div>
           <div class="stats-row stats-4 gate-history-counts" id="gate-history-counts"></div>
           <div class="table-wrap">
@@ -479,13 +481,13 @@
         <div class="scanner-grid">
           <div>
             <form class="scan-panel canteen-panel" id="canteen-form">
+              <input type="hidden" name="qr_code">
+              <video class="qr-preview" id="canteen-qr-preview" playsinline muted hidden></video>
               <div class="scan-input-row">
-                <div class="scan-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 8v8M12 8v8M15 8v8"/></svg>
-                </div>
-                <input class="scan-input" name="barcode" required maxlength="120" autocomplete="off" placeholder="Scan barcode or type ID…">
-                <button class="btn btn-primary scan-btn" type="submit" style="background:var(--info)">Process Meal Scan</button>
+                <button class="btn btn-primary scan-btn qr-start" type="button" data-qr-start="canteen-form" style="background:var(--info)">Start QR Scan</button>
+                <span class="qr-status" id="canteen-qr-status" role="status" aria-live="polite">Use your camera to scan a QR code.</span>
               </div>
+              <p class="scan-hint">Only QR codes are accepted. Camera access is required.</p>
               <p class="scan-hint">One meal scan per person per business day. Gate entry required.</p>
             </form>
             <div id="canteen-result" class="result-card" aria-live="polite" style="display:none"></div>
@@ -529,6 +531,7 @@
                 <option value="UNKNOWN">Unknown</option>
               </select>
             </div>
+            <button class="btn btn-secondary btn-sm" id="canteen-filter-reset" type="button">Reset filters</button>
           </div>
           <div class="stats-row stats-4" id="canteen-counts" style="padding:14px 16px 0;margin-bottom:0"></div>
           <div class="table-wrap">

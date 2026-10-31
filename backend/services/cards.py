@@ -11,7 +11,9 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
-from reportlab.graphics.barcode import code128
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 
 from backend.config import settings
 
@@ -138,22 +140,19 @@ def _draw_card_base(c: canvas.Canvas) -> None:
     c.roundRect(1 * mm, 1 * mm, W - 2 * mm, H - 2 * mm, 2.8 * mm, fill=0, stroke=1)
 
 
-def _draw_barcode(c: canvas.Canvas, worker, y: float, max_width: float, regular: str, bold: str) -> None:
-    module_w = 0.16 * mm
-    barcode = code128.Code128(worker.worker_id, barHeight=7.5 * mm, barWidth=module_w, humanReadable=False, quiet=True)
-    if barcode.width > max_width:
-        fixed_quiet = barcode.lquiet + barcode.rquiet
-        encoded_width = barcode.width - fixed_quiet
-        if fixed_quiet >= max_width or encoded_width <= 0:
-            raise ValueError("Worker ID barcode does not fit the card safe area")
-        module_w *= (max_width - fixed_quiet) / encoded_width
-        barcode = code128.Code128(worker.worker_id, barHeight=7.5 * mm, barWidth=module_w, humanReadable=False, quiet=True)
-    if barcode.width > max_width + 0.01 * mm:
-        raise ValueError("Worker ID barcode does not fit the card safe area")
-    barcode.drawOn(c, (W - barcode.width) / 2, y)
+def _draw_qr_code(c: canvas.Canvas, id_value: str, y: float, size: float, regular: str) -> None:
+    qr = QrCodeWidget(id_value, barLevel="M")
+    x0, y0, x1, y1 = qr.getBounds()
+    drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0),
+                                                -x0 * size / (x1 - x0), -y0 * size / (y1 - y0)])
+    drawing.add(qr)
+    x = (W - size) / 2
+    c.setFillColor(white)
+    c.rect(x, y, size, size, fill=1, stroke=0)
+    renderPDF.draw(drawing, c, x, y)
     c.setFillColor(NAVY)
     c.setFont(regular, 5.2)
-    c.drawCentredString(W / 2, y - 2.2 * mm, worker.worker_id)
+    c.drawCentredString(W / 2, y - 2.2 * mm, id_value)
 
 
 def _format_contact(value: str) -> str:
@@ -203,8 +202,7 @@ def _draw_front(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
     contractor_y = name_y - (len(name_lines) - 1) * name_leading - 2.5 * mm
     contractor_lines, contractor_size = _fit_lines(worker.contractor_name, bold, 6.8, 5.2, identity_w, 1)
     _draw_lines_centered(c, contractor_lines, W / 2, contractor_y, bold, contractor_size, 2.8 * mm)
-    barcode_y = 8.5 * mm
-    _draw_barcode(c, worker, barcode_y, W - 8 * mm, regular, bold)
+    _draw_qr_code(c, worker.worker_id, 7.2 * mm, 18 * mm, regular)
 
 
 def _draw_back(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
@@ -241,8 +239,6 @@ def _draw_back(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
         c.setLineWidth(0.35)
         separator_y = baseline - 6 * mm
         c.line(label_x, separator_y, value_right, separator_y)
-
-    _draw_barcode(c, worker, 7.3 * mm, W - 8 * mm, regular, bold)
 
 
 def card_pdf(worker) -> bytes:

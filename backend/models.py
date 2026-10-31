@@ -75,7 +75,7 @@ class GateTransaction(Base):
     person_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     person_type: Mapped[str] = mapped_column(String(10), nullable=False)  # WORKER, VISITOR
     event_type: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ENTRY, EXIT
-    barcode_scanned: Mapped[str] = mapped_column(String(120), nullable=False)
+    qr_code_scanned: Mapped[str] = mapped_column("barcode_scanned", String(120), nullable=False)
     validation_result: Mapped[str] = mapped_column(String(10), nullable=False)  # ACCEPTED, REJECTED
     rejection_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
     operator_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("admins.id"), nullable=True)

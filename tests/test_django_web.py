@@ -93,26 +93,26 @@ class DjangoWebAdapterTests(SimpleTestCase):
     def test_gate_canteen_state_rules_and_ten_minute_interval(self):
         worker_id = self.add_worker()
         self.login("gate-user", "gate-password-long")
-        first = self.client.post("/api/gate/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        first = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         self.assertEqual(first.status_code,200); self.assertTrue(first.json()["accepted"]); self.assertEqual(first.json()["event_type"],"ENTRY")
-        immediate = self.client.post("/api/gate/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        immediate = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         self.assertFalse(immediate.json()["accepted"]); self.assertEqual(immediate.json()["reason"],"NOT_YET_ELIGIBLE")
         self.login("canteen-user", "canteen-password-long")
-        meal = self.client.post("/api/canteen/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        meal = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         self.assertTrue(meal.json()["accepted"])
-        duplicate = self.client.post("/api/canteen/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        duplicate = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         self.assertFalse(duplicate.json()["accepted"]); self.assertEqual(duplicate.json()["reason"],"ALREADY_SCANNED")
         self.login("gate-user", "gate-password-long")
         later = now_local() + timedelta(minutes=11)
         with patch("backend.services.gate.now_local", return_value=later):
-            exit_result = self.client.post("/api/gate/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            exit_result = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
         self.assertTrue(exit_result.json()["accepted"]); self.assertEqual(exit_result.json()["event_type"],"EXIT")
 
     def test_inactive_worker_and_unknown_identity_are_rejected_and_audited(self):
         inactive_id = self.add_worker("Inactive")
         self.login("gate-user", "gate-password-long")
-        for barcode, reason in [(inactive_id,"WORKER_INACTIVE"),("WIR-NOTFOUND","INVALID_ID")]:
-            response = self.client.post("/api/gate/scan", data=json.dumps({"barcode":barcode}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        for qr_code, reason in [(inactive_id,"WORKER_INACTIVE"),("WIR-NOTFOUND","INVALID_ID")]:
+            response = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":qr_code}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertFalse(response.json()["accepted"]); self.assertEqual(response.json()["reason"],reason)
         with dbmod.SessionLocal() as db:
             self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(),2)
@@ -140,7 +140,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 session=client.session; session["operator"]={"id":1,"username":"gate-user","role":"GATE"}; session.save()
                 client.cookies["sessionid"]=session.session_key
                 barrier.wait()
-                response=client.post("/api/gate/scan", data=json.dumps({"barcode":worker_id}), content_type="application/json")
+                response=client.post("/api/gate/scan", data=json.dumps({"qr_code":worker_id}), content_type="application/json")
                 return response.status_code,response.json()
             try:
                 with ThreadPoolExecutor(max_workers=2) as pool:
@@ -168,20 +168,23 @@ class DjangoWebAdapterTests(SimpleTestCase):
             visitor_card=self.client.get(f"/api/visitors/{visitor_id}/id-card")
             self.assertEqual(visitor_card.status_code,200,visitor_card.content[:200])
             from pypdf import PdfReader
-            self.assertEqual(len(PdfReader(__import__("io").BytesIO(visitor_card.content)).pages),2)
-            entry=self.client.post("/api/gate/scan", data=json.dumps({"barcode":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            card_pages=PdfReader(__import__("io").BytesIO(visitor_card.content)).pages
+            self.assertEqual(len(card_pages),2)
+            self.assertIn(visitor_id,card_pages[0].extract_text())
+            self.assertNotIn(visitor_id,card_pages[1].extract_text())
+            entry=self.client.post("/api/gate/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertTrue(entry.json()["accepted"])
             self.login("canteen-user", "canteen-password-long")
-            meal=self.client.post("/api/canteen/scan", data=json.dumps({"barcode":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            meal=self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertTrue(meal.json()["accepted"])
-            duplicate=self.client.post("/api/canteen/scan", data=json.dumps({"barcode":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            duplicate=self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertFalse(duplicate.json()["accepted"]); self.assertEqual(duplicate.json()["reason"],"ALREADY_SCANNED")
             self.login("gate-user", "gate-password-long")
             with dbmod.SessionLocal() as db:
                 visitor=db.query(Visitor).filter_by(visitor_id=visitor_id).one()
                 self.assertEqual(visitor.status,"Active")
                 visitor.expiration_timestamp=now_local()-timedelta(seconds=1); db.commit()
-            scan=self.client.post("/api/gate/scan", data=json.dumps({"barcode":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            scan=self.client.post("/api/gate/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertFalse(scan.json()["accepted"]); self.assertEqual(scan.json()["reason"],"VISITOR_EXPIRED")
             with dbmod.SessionLocal() as db:
                 self.assertEqual(db.query(Visitor).filter_by(visitor_id=visitor_id).one().status,"Inactive")

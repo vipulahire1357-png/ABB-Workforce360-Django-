@@ -87,7 +87,7 @@ def serialize_gate(row, name=None, photo_url=None):
     return {"id": row.id, "event_date": row.event_date.isoformat(),
             "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
             "person_id": row.person_id, "person_type": row.person_type,
-            "event_type": row.event_type, "barcode_scanned": row.barcode_scanned,
+            "event_type": row.event_type, "qr_code_scanned": row.qr_code_scanned,
             "validation_result": row.validation_result, "rejection_reason": row.rejection_reason,
             "operator_id": row.operator_id, "name": name, "photo_url": photo_url}
 
@@ -350,13 +350,13 @@ def worker_card(request, worker_id):
 @roles("ADMIN", "GATE")
 def gate_scan(request):
     body = parse_body(request) or {}
-    barcode = str(body.get("barcode", "")).strip()
-    if not barcode or len(barcode) > 120:
-        return api_error("Invalid barcode", 422)
+    qr_code = str(body.get("qr_code", "")).strip()
+    if not qr_code or len(qr_code) > 120:
+        return api_error("Invalid QR code", 422)
     db = database()
     try:
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-        result = gate_service.process_scan(db, barcode, request.operator["id"])
+        result = gate_service.process_scan(db, qr_code, request.operator["id"])
         db.commit()
         return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
             "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
@@ -561,19 +561,42 @@ def visitor_card(request, visitor_id):
 @require_POST
 @roles("ADMIN", "CANTEEN")
 def canteen_scan(request):
-    body = parse_body(request) or {}; barcode = str(body.get("barcode", "")).strip()
-    if not barcode or len(barcode) > 120:
-        return api_error("Invalid barcode", 422)
+    body = parse_body(request) or {}; qr_code = str(body.get("qr_code", "")).strip()
+    if not qr_code or len(qr_code) > 120:
+        return api_error("Invalid QR code", 422)
     db = database()
     try:
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-        result = canteen_service.process_scan(db, barcode, request.operator["id"]); db.commit()
+        result = canteen_service.process_scan(db, qr_code, request.operator["id"]); db.commit()
         return JsonResponse({"accepted": result.accepted, "reason": result.reason, "person": result.person,
             "gate_entry_time": result.gate_entry_time, "transaction_id": result.transaction_id})
     except Exception:
         db.rollback(); return api_error("Canteen scan could not be completed", 409)
     finally:
         db.close()
+
+
+@require_POST
+@roles("ADMIN", "GATE", "CANTEEN")
+def qr_decode(request):
+    frame = request.FILES.get("frame")
+    if not frame or frame.size <= 0 or frame.size > 512 * 1024:
+        return api_error("Invalid QR camera frame", 422)
+    if frame.content_type not in ("image/jpeg", "image/png"):
+        return api_error("QR camera frame must be JPEG or PNG", 422)
+    try:
+        from PIL import Image, UnidentifiedImageError
+        import zxingcpp
+
+        image = Image.open(frame)
+        if image.width * image.height > 1_500_000:
+            return api_error("QR camera frame is too large", 422)
+        image = image.convert("RGB")
+        codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+        qr_code = next((code.text.strip() for code in codes if code.text.strip()), "")
+        return JsonResponse({"qr_code": qr_code})
+    except (UnidentifiedImageError, OSError, ValueError):
+        return api_error("Could not read the QR camera frame", 422)
 
 
 @require_GET

@@ -540,6 +540,9 @@ tr:hover td { background: var(--surface-hover); }
 .scan-input:focus { background: var(--surface); border-color: var(--border-focus); outline: none; }
 .scan-btn { height: 48px; padding: 0 24px; font-size: 14px; }
 .scan-hint { margin-top: 10px; font-size: 11px; color: var(--text-3); }
+.qr-preview { display: block; width: min(100%, 420px); max-height: 320px; margin: 0 auto 16px; border-radius: var(--radius-xs); background: #111; object-fit: cover; }
+.qr-preview[hidden] { display: none; }
+.qr-status { color: var(--text-2); font-size: 13px; }
 
 /* Result Cards */
 .result-card {

@@ -11,13 +11,12 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
-from reportlab.graphics.barcode import code128
 
 from backend.config import settings
 from backend.services.cards import (
     W, H, RED, NAVY, MUTED,
     _font_names, _fit_lines, _draw_lines_centered,
-    _draw_logo, _draw_header, _draw_card_base, _format_contact,
+    _draw_logo, _draw_header, _draw_card_base, _format_contact, _draw_qr_code,
     CardAssetError,
 )
 
@@ -43,26 +42,6 @@ def _visitor_photo_reader(visitor) -> ImageReader | None:
         raise
     except (FileNotFoundError, UnidentifiedImageError, OSError, ValueError):
         return None  # Missing visitor photo is not fatal; card omits the photo
-
-
-def _draw_barcode_for_id(c: canvas.Canvas, id_value: str, y: float,
-                         max_width: float, regular: str) -> None:
-    """Draw a Code128 barcode for the given ID string."""
-    module_w = 0.16 * mm
-    barcode = code128.Code128(id_value, barHeight=7.5 * mm, barWidth=module_w,
-                              humanReadable=False, quiet=True)
-    if barcode.width > max_width:
-        fixed_quiet = barcode.lquiet + barcode.rquiet
-        encoded_width = barcode.width - fixed_quiet
-        if fixed_quiet >= max_width or encoded_width <= 0:
-            raise ValueError("Visitor ID barcode does not fit the card safe area")
-        module_w *= (max_width - fixed_quiet) / encoded_width
-        barcode = code128.Code128(id_value, barHeight=7.5 * mm, barWidth=module_w,
-                                  humanReadable=False, quiet=True)
-    barcode.drawOn(c, (W - barcode.width) / 2, y)
-    c.setFillColor(NAVY)
-    c.setFont(regular, 5.2)
-    c.drawCentredString(W / 2, y - 2.2 * mm, id_value)
 
 
 def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> None:
@@ -102,8 +81,8 @@ def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> N
     detail_lines, detail_size = _fit_lines(detail_text, bold, 6.8, 4.8, identity_w, 2)
     _draw_lines_centered(c, detail_lines, W / 2, detail_y, bold, detail_size, 2.8 * mm)
 
-    # Barcode
-    _draw_barcode_for_id(c, visitor.visitor_id, 8.5 * mm, W - 8 * mm, regular)
+    # QR code
+    _draw_qr_code(c, visitor.visitor_id, 7.2 * mm, 18 * mm, regular)
 
 
 def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> None:
@@ -139,10 +118,6 @@ def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> No
         c.setStrokeColor(HexColor("#d9dfe5"))
         c.setLineWidth(0.35)
         c.line(label_x, baseline - 6 * mm, value_right, baseline - 6 * mm)
-
-    # Barcode on back side
-    _draw_barcode_for_id(c, visitor.visitor_id, 7.3 * mm, W - 8 * mm, regular)
-
 
 def visitor_card_pdf(visitor) -> bytes:
     """Build a two-page CR80 visitor ID-card PDF matching the worker card format."""
