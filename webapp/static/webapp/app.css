@@ -1,5 +1,5 @@
 /* ============================================================
-   ABB Workforce360 — Enterprise Design System v2
+   Workforce360 — Enterprise Design System v2
    ============================================================ */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
@@ -113,10 +113,10 @@ img { display: block; max-width: 100%; }
 }
 
 /* ---- 5  Sidebar ---- */
-.sidebar-logo { display: flex; align-items: center; gap: 12px; padding: 0 8px; margin-bottom: 6px; }
-.sidebar-logo img { width: 56px; height: 30px; object-fit: contain; object-position: left; flex-shrink: 0; }
-.sidebar-brand { font-size: 15px; font-weight: 700; color: var(--text-1); line-height: 1.2; }
-.sidebar-brand small { display: block; font-size: 10px; font-weight: 500; color: var(--text-3); margin-top: 3px; letter-spacing: .02em; }
+.sidebar-logo { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 5px; margin-bottom: 6px; }
+.sidebar-logo img { display: block; width: 100%; height: auto; aspect-ratio: 5 / 1; object-fit: contain; object-position: left center; padding-right: 10px; box-sizing: border-box; }
+.sidebar-brand { font-size: 17px; font-weight: 700; color: var(--text-1); line-height: 1.2; }
+.sidebar-brand small { display: block; font-size: 11px; font-weight: 500; color: var(--text-3); margin-top: 3px; letter-spacing: .02em; }
 .role-chip {
   display: inline-flex; align-items: center; gap: 5px;
   background: var(--abb-red-soft); border: 1px solid var(--border);
@@ -370,8 +370,8 @@ img { display: block; max-width: 100%; }
 .dashboard-welcome .page-title { margin: 0; color: #111827; font-size: clamp(25px, 3vw, 34px); letter-spacing: -.035em; }
 .dashboard-welcome .page-subtitle { margin: 8px 0 0; color: #536477; }
 .dashboard-welcome-actions { display: flex; align-items: center; gap: 24px; }
-.dashboard-abb-logo { width: 92px; height: 44px; object-fit: contain; }
-.dashboard-worker-stats { gap: 12px; margin-bottom: 18px; }
+.dashboard-brand-logo { width: 92px; height: 44px; object-fit: contain; }
+.dashboard-associate-stats { gap: 12px; margin-bottom: 18px; }
 .dashboard-stat {
   display: grid; grid-template-columns: 42px 1fr; grid-template-rows: auto auto;
   align-items: center; column-gap: 12px; row-gap: 4px; min-height: 86px;
@@ -437,8 +437,8 @@ img { display: block; max-width: 100%; }
 @media (max-width: 600px) {
   .dashboard-welcome { align-items: flex-start; min-height: 0; padding: 20px; }
   .dashboard-welcome-actions { gap: 12px; }
-  .dashboard-abb-logo { display: none; }
-  .dashboard-worker-stats { grid-template-columns: 1fr; }
+  .dashboard-brand-logo { display: none; }
+  .dashboard-associate-stats { grid-template-columns: 1fr; }
   .dashboard-recent-heading { padding: 13px 15px; }
 }
 
@@ -515,7 +515,7 @@ tr:hover td { background: var(--surface-hover); }
 .badge-exit { background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
 .badge-meal { background: var(--success-bg); color: var(--success-text); border: 1px solid var(--success-border); }
 .badge-warning { background: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-border); }
-.badge-worker { background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
+.badge-worker, .badge-associate { background: var(--info-bg); color: var(--info-text); border: 1px solid var(--info-border); }
 .badge-visitor { background: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-border); }
 .badge-unknown { background: var(--surface-hover); color: var(--text-3); border: 1px solid var(--border); }
 

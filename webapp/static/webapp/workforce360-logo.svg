@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="300" viewBox="0 0 1500 300" role="img" aria-labelledby="title desc">
+  <title id="title">WorkForce360</title>
+  <desc id="desc">A bold, forward-leaning red WorkForce360 wordmark with clear spacing.</desc>
+  <rect width="1500" height="300" fill="#FFFFFF"/>
+  <text x="750" y="213" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-size="180" font-weight="900" font-style="italic" letter-spacing="-5" textLength="1320" lengthAdjust="spacingAndGlyphs" fill="#E60000">WorkForce360</text>
+</svg>

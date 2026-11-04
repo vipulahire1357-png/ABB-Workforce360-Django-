@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.models import Worker, Visitor, GateTransaction
+from backend.models import Associate, Visitor, GateTransaction
 from backend.services.timezone import site_tz, now_local
 
 MIN_MINUTES = 10  # Minimum time between ENTRY and EXIT
@@ -25,11 +25,11 @@ class ScanResult:
     transaction_id: int | None = None
 
 
-def _person_worker(w: Worker) -> dict:
+def _person_associate(a: Associate) -> dict:
     return {
-        "person_type": "WORKER", "person_id": w.worker_id, "name": w.name,
-        "detail": w.contractor_name, "worker_no": w.worker_no,
-        "photo_url": f"/api/workers/{w.worker_id}/photo", "status": w.status,
+        "person_type": "ASSOCIATE", "person_id": a.associate_id, "name": a.name,
+        "detail": a.contractor_name, "associate_no": a.associate_no,
+        "photo_url": f"/api/associates/{a.associate_id}/photo", "status": a.status,
     }
 
 
@@ -54,11 +54,12 @@ def _today_accepted(db: Session, person_id: str, event_date):
 
 
 def _record(db, *, event_date, scan_ts, person_id, person_type, event_type,
-            qr_code, result, reason=None, operator_id=None):
+            qr_code, result, reason=None, operator_id=None, remark=None):
     txn = GateTransaction(
         event_date=event_date, scan_timestamp=scan_ts, person_id=person_id,
         person_type=person_type, event_type=event_type, qr_code_scanned=qr_code,
         validation_result=result, rejection_reason=reason, operator_id=operator_id,
+        remark=remark,
     )
     db.add(txn)
     db.flush()
@@ -67,7 +68,7 @@ def _record(db, *, event_date, scan_ts, person_id, person_type, event_type,
 
 def _state_machine(db, person_id, person_type, person, qr_code,
                    scan_ts, event_date, operator_id) -> ScanResult:
-    """Core ENTRY/EXIT state machine applied identically to workers and visitors."""
+    """Core ENTRY/EXIT state machine applied identically to associates and visitors."""
     accepted = _today_accepted(db, person_id, event_date)
     entries = [t for t in accepted if t.event_type == "ENTRY"]
     exits = [t for t in accepted if t.event_type == "EXIT"]
@@ -119,16 +120,16 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
     scan_ts = now_local()
     event_date = scan_ts.date()
 
-    # --- Try worker ---
-    worker = db.scalar(select(Worker).where(Worker.worker_id == qr_code))
-    if worker:
-        person = _person_worker(worker)
-        if worker.status != "Active":
-            _record(db, event_date=event_date, scan_ts=scan_ts, person_id=worker.worker_id,
-                    person_type="WORKER", event_type="ENTRY", qr_code=qr_code,
-                    result="REJECTED", reason="WORKER_INACTIVE", operator_id=operator_id)
-            return ScanResult(False, None, "WORKER_INACTIVE", person)
-        return _state_machine(db, worker.worker_id, "WORKER", person,
+    # --- Try associate ---
+    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    if associate:
+        person = _person_associate(associate)
+        if associate.status != "Active":
+            _record(db, event_date=event_date, scan_ts=scan_ts, person_id=associate.associate_id,
+                    person_type="ASSOCIATE", event_type="ENTRY", qr_code=qr_code,
+                    result="REJECTED", reason="ASSOCIATE_INACTIVE", operator_id=operator_id)
+            return ScanResult(False, None, "ASSOCIATE_INACTIVE", person)
+        return _state_machine(db, associate.associate_id, "ASSOCIATE", person,
                               qr_code, scan_ts, event_date, operator_id)
 
     # --- Try visitor ---
@@ -160,3 +161,64 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
             result="REJECTED", reason="INVALID_ID", operator_id=operator_id)
     return ScanResult(False, None, "INVALID_ID")
 
+
+def process_manual_exit(db: Session, qr_code: str, operator_id: int | None) -> ScanResult:
+    """Process a manual exit for an associate (after 22:00 IST) or visitor (after 20:00 IST).
+
+    Manual exit is allowed only when:
+    - The person has an ACCEPTED ENTRY today with no EXIT today
+    - Current time is after the respective cutoff
+    """
+    qr_code = qr_code.strip().upper()
+    if not qr_code:
+        return ScanResult(False, None, "INVALID_ID")
+
+    scan_ts = now_local()
+    event_date = scan_ts.date()
+    current_hour = scan_ts.hour
+
+    # --- Try associate ---
+    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    if associate:
+        person = _person_associate(associate)
+        if associate.status != "Active":
+            return ScanResult(False, None, "ASSOCIATE_INACTIVE", person)
+        # Associates: manual exit allowed only after 22:00 IST
+        if current_hour < 22:
+            return ScanResult(False, None, "MANUAL_EXIT_NOT_AVAILABLE", person)
+        accepted = _today_accepted(db, associate.associate_id, event_date)
+        entries = [t for t in accepted if t.event_type == "ENTRY"]
+        exits = [t for t in accepted if t.event_type == "EXIT"]
+        if not entries:
+            return ScanResult(False, None, "NO_ENTRY_TODAY", person)
+        if exits:
+            return ScanResult(False, None, "ALREADY_EXITED", person)
+        txn = _record(db, event_date=event_date, scan_ts=scan_ts, person_id=associate.associate_id,
+                      person_type="ASSOCIATE", event_type="EXIT", qr_code=qr_code,
+                      result="ACCEPTED", operator_id=operator_id, remark="Manual Exit")
+        return ScanResult(True, "EXIT", "MANUAL_EXIT_ACCEPTED", person,
+                          entries[0].scan_timestamp.isoformat(), transaction_id=txn.id)
+
+    # --- Try visitor ---
+    visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == qr_code))
+    if visitor:
+        person = _person_visitor(visitor)
+        if visitor.status != "Active":
+            return ScanResult(False, None, "VISITOR_INACTIVE", person)
+        # Visitors: manual exit allowed only after 20:00 IST
+        if current_hour < 20:
+            return ScanResult(False, None, "MANUAL_EXIT_NOT_AVAILABLE", person)
+        accepted = _today_accepted(db, visitor.visitor_id, event_date)
+        entries = [t for t in accepted if t.event_type == "ENTRY"]
+        exits = [t for t in accepted if t.event_type == "EXIT"]
+        if not entries:
+            return ScanResult(False, None, "NO_ENTRY_TODAY", person)
+        if exits:
+            return ScanResult(False, None, "ALREADY_EXITED", person)
+        txn = _record(db, event_date=event_date, scan_ts=scan_ts, person_id=visitor.visitor_id,
+                      person_type="VISITOR", event_type="EXIT", qr_code=qr_code,
+                      result="ACCEPTED", operator_id=operator_id, remark="Manual Exit")
+        return ScanResult(True, "EXIT", "MANUAL_EXIT_ACCEPTED", person,
+                          entries[0].scan_timestamp.isoformat(), transaction_id=txn.id)
+
+    return ScanResult(False, None, "INVALID_ID")

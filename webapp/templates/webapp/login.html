@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · ABB Workforce360</title>
-  <meta name="description" content="Sign in to ABB Workforce360 Plant 3 workforce management portal.">
-  <link rel="icon" href="{% static 'webapp/abb-logo.svg' %}" type="image/svg+xml">
+  <title>Sign in · Workforce360</title>
+  <meta name="description" content="Sign in to the Workforce360 workforce management portal.">
+  <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
   <link rel="stylesheet" href="{% static 'webapp/app.css' %}">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
@@ -23,7 +23,7 @@
 
   <form class="login-card" id="login-form">
     <div class="login-logo">
-      <img src="{% static 'webapp/abb-logo.svg' %}" alt="ABB" width="64" height="34">
+      <img src="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" alt="Workforce360" width="64" height="64">
       <h1 class="login-title">Workforce360</h1>
     </div>
 
@@ -50,7 +50,7 @@
       Sign in
     </button>
 
-    <p class="login-footer">Access is restricted to provisioned ABB Workforce360 operators.</p>
+    <p class="login-footer">Access is restricted to provisioned Workforce360 operators.</p>
   </form>
 
   <script src="{% static 'webapp/app.js' %}" defer></script>

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>ABB Workforce360</title>
-  <meta name="description" content="ABB Workforce360 Plant 3 workforce management, gate operations, and canteen services.">
-  <link rel="icon" href="{% static 'webapp/abb-logo.svg' %}" type="image/svg+xml">
-  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261029-3">
+  <title>Workforce360</title>
+  <meta name="description" content="Workforce360 workforce management, gate operations, and canteen services.">
+  <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261105-2">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
 <body>
@@ -19,10 +19,10 @@
   <!-- ===== Sidebar ===== -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-logo">
-      <img src="{% static 'webapp/abb-logo.svg' %}" alt="ABB" width="56" height="30">
+      <img src="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" alt="Workforce360" width="212" height="42">
       <div class="sidebar-brand">
-        Workforce360
-        <small>Plant 3 · Operations</small>
+        <span>WorkForce360</span>
+        <small>Operations Portal</small>
       </div>
     </div>
 
@@ -38,9 +38,9 @@
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zm0 6a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zm10 0a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/></svg>
       <span class="nav-text">Dashboard</span>
     </button>
-    <button class="navitem" data-page="workers">
+    <button class="navitem" data-page="associates">
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zm8 0a3 3 0 11-6 0 3 3 0 016 0zm-4.07 11c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>
-      <span class="nav-text">Worker Management</span>
+      <span class="nav-text">Associate Management</span>
     </button>
     {% endif %}
 
@@ -94,7 +94,7 @@
         <button class="mobile-toggle" id="mobile-toggle" title="Open menu" aria-label="Open navigation menu">
           <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 5a1 1 0 011-1h6a1 1 0 110 2H4a1 1 0 01-1-1z" clip-rule="evenodd"/></svg>
         </button>
-        <span class="header-breadcrumb" id="header-breadcrumb">ABB Plant 3 · Overview</span>
+        <span class="header-breadcrumb" id="header-breadcrumb">Workforce360 · Overview</span>
       </div>
       <div class="header-right">
         <button class="btn-icon" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">
@@ -114,36 +114,36 @@
       <section class="page" id="page-dashboard">
         <div class="dashboard-welcome">
           <div class="dashboard-welcome-copy">
-            <div class="eyebrow">ABB Plant 3 · Operations</div>
+            <div class="eyebrow">Workforce360 · Operations</div>
             <p class="dashboard-kicker">Welcome to</p>
-            <h1 class="page-title">ABB Workforce360</h1>
-            <p class="page-subtitle">Manage workforce, gate entry, visitors and canteen in one place.</p>
+            <h1 class="page-title">Workforce360</h1>
+            <p class="page-subtitle">Manage associates, gate entry, visitors and canteen in one place.</p>
           </div>
           <div class="dashboard-welcome-actions">
-            <img src="{% static 'webapp/abb-logo.svg' %}" alt="ABB" class="dashboard-abb-logo">
+            <img src="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" alt="Workforce360" class="dashboard-brand-logo" style="max-width:80px;max-height:80px">
             <button class="btn btn-secondary" data-refresh="dashboard">
             <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
             Refresh
             </button>
           </div>
         </div>
-        <div class="stats-row stats-3 dashboard-worker-stats">
+        <div class="stats-row stats-3 dashboard-associate-stats">
           <div class="stat-card dashboard-stat dashboard-stat-blue">
             <span class="dashboard-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 11a4 4 0 1 0-3.46-6A5.5 5.5 0 0 1 14 9a5.5 5.5 0 0 1-.62 2.53c.77-.34 1.65-.53 2.62-.53ZM8.5 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2C4.91 14 2 15.79 2 18v2h13v-2c0-2.21-2.91-4-6.5-4Zm8.3-.92c-.67-.05-1.37.02-2.04.18C16.13 14.35 17 15.6 17 17v3h5v-2c0-2.46-2.31-4.65-5.2-4.92Z"/></svg></span>
-            <span class="stat-label">Total Workers</span><span class="stat-value" id="dash-total">—</span>
+            <span class="stat-label">Total Associates</span><span class="stat-value" id="dash-total">—</span>
           </div>
           <div class="stat-card dashboard-stat dashboard-stat-green">
             <span class="dashboard-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/><path d="m10 17 5-5-5-5M15 12H3"/></svg></span>
-            <span class="stat-label">Active Workers</span><span class="stat-value green" id="dash-active">—</span>
+            <span class="stat-label">Active Associates</span><span class="stat-value green" id="dash-active">—</span>
           </div>
           <div class="stat-card dashboard-stat dashboard-stat-rose">
             <span class="dashboard-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M18 8h4M20 6v4"/></svg></span>
-            <span class="stat-label">Inactive Workers</span><span class="stat-value" id="dash-inactive">—</span>
+            <span class="stat-label">Inactive Associates</span><span class="stat-value" id="dash-inactive">—</span>
           </div>
         </div>
         <div class="card dashboard-activity">
           <div class="pad">
-            <div class="dashboard-section-heading"><div><h2>Daily Activity</h2><span>Today at ABB Plant 3</span></div></div>
+            <div class="dashboard-section-heading"><div><h2>Daily Activity</h2><span>Today at Workforce360</span></div></div>
             <div class="stats-row stats-5" id="daily-summary">
               <div class="stat-card"><span class="stat-label">Loading…</span><span class="stat-value">—</span></div>
             </div>
@@ -163,34 +163,34 @@
         </div>
       </section>
 
-      <!-- =========== WORKER MANAGEMENT =========== -->
-      <section class="page" id="page-workers" hidden>
+      <!-- =========== ASSOCIATE MANAGEMENT =========== -->
+      <section class="page" id="page-associates" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Workforce Records</div>
-            <h1 class="page-title">Worker Management</h1>
-            <p class="page-subtitle">Search worker records, update status and issue identity cards.</p>
+            <div class="eyebrow">Workforce360 · Associate Records</div>
+            <h1 class="page-title">Associate Management</h1>
+            <p class="page-subtitle">Search associate records, update status and issue identity cards.</p>
           </div>
-          <button class="btn btn-primary" id="toggle-worker-register">
+          <button class="btn btn-primary" id="toggle-associate-register">
             <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path d="M8 9a3 3 0 100-6 3 3 0 000 6zm0 2a6 6 0 016 6H2a6 6 0 016-6zm8-4a1 1 0 10-2 0v1h-1a1 1 0 100 2h1v1a1 1 0 102 0V10h1a1 1 0 100-2h-1V7z"/></svg>
-            Register Worker
+            Register Associate
           </button>
         </div>
         <div class="stats-row stats-3">
-          <div class="stat-card"><span class="stat-label">Total Workers</span><span class="stat-value" id="worker-total">—</span></div>
-          <div class="stat-card"><span class="stat-label">Active</span><span class="stat-value green" id="worker-active">—</span></div>
-          <div class="stat-card"><span class="stat-label">Inactive</span><span class="stat-value" id="worker-inactive">—</span></div>
+          <div class="stat-card"><span class="stat-label">Total Associates</span><span class="stat-value" id="associate-total">—</span></div>
+          <div class="stat-card"><span class="stat-label">Active</span><span class="stat-value green" id="associate-active">—</span></div>
+          <div class="stat-card"><span class="stat-label">Inactive</span><span class="stat-value" id="associate-inactive">—</span></div>
         </div>
 
-      <!-- =========== WORKER REGISTRATION (inline collapsible) =========== -->
-      <div class="panel registration-panel" id="worker-register-panel" hidden style="max-width:920px;margin-bottom:24px">
-        <div class="registration-panel-header" id="worker-register-close">
-          <h2 class="form-section-title">Register New Worker</h2>
+      <!-- =========== ASSOCIATE REGISTRATION (inline collapsible) =========== -->
+      <div class="panel registration-panel" id="associate-register-panel" hidden style="max-width:920px;margin-bottom:24px">
+        <div class="registration-panel-header" id="associate-register-close">
+          <h2 class="form-section-title">Register New Associate</h2>
           <button class="btn btn-ghost btn-sm" type="button">✕ Close</button>
         </div>
-        <form id="worker-form" enctype="multipart/form-data">
+        <form id="associate-form" enctype="multipart/form-data">
           <div class="form-section">
-            <p class="form-section-desc">Enter the worker's personal and employment information. All text fields are auto-capitalized.</p>
+            <p class="form-section-desc">Enter the associate's personal and employment information. All text fields are auto-capitalized.</p>
             <div class="form-grid">
               <div class="form-group">
                 <label class="form-label" for="wf-name">Full name <em>*</em></label>
@@ -220,12 +220,12 @@
             </div>
           </div>
           <div class="form-section">
-            <h2 class="form-section-title">Worker Photo</h2>
+            <h2 class="form-section-title">Associate Photo</h2>
             <p class="form-section-desc">JPG/JPEG, up to 200 KB. Camera capture is available on supported devices.</p>
             <div class="upload-row">
               <input name="photo" type="file" accept="image/jpeg" required id="wf-photo">
               <button type="button" class="btn btn-secondary" id="wf-upload-btn">Choose Photo</button>
-              <button type="button" class="btn btn-secondary" data-camera="worker-form">
+              <button type="button" class="btn btn-secondary" data-camera="associate-form">
                 <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M4 5a2 2 0 00-2 2v8a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2h-1.586a1 1 0 01-.707-.293l-1.121-1.121A2 2 0 0011.172 3H8.828a2 2 0 00-1.414.586L6.293 4.707A1 1 0 015.586 5H4zm6 9a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"/></svg>
                 Take photo
               </button>
@@ -234,8 +234,8 @@
             </div>
           </div>
           <div class="form-footer">
-            <span class="form-footer-hint">Worker ID is generated from the existing secure identifier rule.</span>
-            <button class="btn btn-primary" type="submit">Register Worker</button>
+            <span class="form-footer-hint">Associate ID is generated automatically using a secure identifier rule.</span>
+            <button class="btn btn-primary" type="submit">Register Associate</button>
           </div>
         </form>
       </div>
@@ -245,11 +245,11 @@
             <div class="filter-group">
               <div class="search-box">
                 <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
-                <input id="worker-search" placeholder="Search by worker name…" type="search">
+                <input id="associate-search" placeholder="Search by associate name…" type="search">
               </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="worker-filter-reset" type="button">Reset filters</button>
-            <button class="btn btn-secondary btn-sm" data-refresh="workers">
+            <button class="btn btn-secondary btn-sm" id="associate-filter-reset" type="button">Reset filters</button>
+            <button class="btn btn-secondary btn-sm" data-refresh="associates">
               <svg viewBox="0 0 20 20" fill="currentColor" width="14" height="14"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
               Refresh
             </button>
@@ -258,25 +258,29 @@
             <table>
               <thead>
                 <tr>
-                  <th>Photo</th><th>Worker ID</th><th>Worker No.</th><th>Name</th>
+                  <th>Photo</th><th>Associate ID</th><th>Associate No.</th><th>Name</th>
                   <th>Contractor</th><th>Joining Date</th><th>Contact</th>
                   <th>Emergency</th><th>Aadhaar</th><th>Status</th><th>Actions</th>
                 </tr>
               </thead>
-              <tbody id="worker-rows"></tbody>
+              <tbody id="associate-rows"></tbody>
             </table>
           </div>
-          <div class="pagination" id="worker-page"></div>
+          <div class="pagination" id="associate-page"></div>
         </div>
       </section>
 
       <section class="page" id="page-gate" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Gate Management</div>
+            <div class="eyebrow">Workforce360 · Gate Management</div>
             <h1 class="page-title">Gate Entry &amp; Exit</h1>
-            <p class="page-subtitle">Scan a worker or visitor ID QR code.</p>
+            <p class="page-subtitle">Scan an associate or visitor ID QR code.</p>
           </div>
+          <button class="btn btn-secondary" id="manual-exit-btn" title="Process manual exit for associates (after 22:00) or visitors (after 20:00)">
+            <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clip-rule="evenodd"/></svg>
+            Manual Exit
+          </button>
         </div>
         <div class="scanner-grid">
           <div>
@@ -305,7 +309,7 @@
       <section class="page" id="page-visitors" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Visitor Management</div>
+            <div class="eyebrow">Workforce360 · Visitor Management</div>
             <h1 class="page-title">Visitor Management</h1>
             <p class="page-subtitle">Issue temporary daily visitor credentials and manage guest records.</p>
           </div>
@@ -330,15 +334,24 @@
                   <input class="form-input input-upper" id="vf-name" name="name" required maxlength="120" placeholder="Visitor's full name">
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="vf-company">Company <em>*</em></label>
-                  <input class="form-input input-upper" id="vf-company" name="company_name" required maxlength="120" placeholder="Company name">
+                  <label class="form-label" for="vf-company-select">Company <em>*</em></label>
+                  <select class="form-input" id="vf-company-select" required>
+                    <option value="">Select company…</option>
+                    <option value="ABB">ABB</option>
+                    <option value="OTHER">Other</option>
+                  </select>
                 </div>
+                <div class="form-group" id="vf-company-other-group" hidden>
+                  <label class="form-label" for="vf-company">Company Name <em>*</em></label>
+                  <input class="form-input input-upper" id="vf-company" name="company_name" maxlength="120" placeholder="Enter company name">
+                </div>
+                <input type="hidden" id="vf-company-hidden" name="company_name" value="">
                 <div class="form-group">
                   <label class="form-label" for="vf-location">Location / City <em>*</em></label>
                   <input class="form-input input-upper" id="vf-location" name="location" required maxlength="120" placeholder="City or location">
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="vf-host">ABB Host <em>*</em></label>
+                  <label class="form-label" for="vf-host">Host <em>*</em></label>
                   <input class="form-input input-upper" id="vf-host" name="host" required maxlength="120" placeholder="Host employee name">
                 </div>
                 <div class="form-group">
@@ -352,7 +365,7 @@
                 <div class="form-group">
                   <label class="form-label" for="vf-aadhaar">Aadhaar number <em>*</em></label>
                   <input class="form-input" id="vf-aadhaar" name="aadhaar_no" inputmode="numeric" maxlength="14" required placeholder="12-digit Aadhaar">
-                  <span class="form-hint">Encrypted in the existing database.</span>
+                  <span class="form-hint">Encrypted in the database.</span>
                 </div>
               </div>
             </div>
@@ -412,7 +425,7 @@
       <section class="page" id="page-gate-history" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Gate Audit</div>
+            <div class="eyebrow">Workforce360 · Gate Audit</div>
             <h1 class="page-title">Gate Transactions</h1>
             <p class="page-subtitle">Accepted and rejected gate operations.</p>
           </div>
@@ -437,13 +450,13 @@
               </select>
               <select class="filter-input" id="gate-type-filter" aria-label="Filter person type">
                 <option value="">All types</option>
-                <option value="WORKER">Worker</option>
+                <option value="ASSOCIATE">Associate</option>
                 <option value="VISITOR">Visitor</option>
                 <option value="UNKNOWN">Unknown</option>
               </select>
               <select class="filter-input" id="gate-presence-filter" aria-label="Filter people currently inside">
                 <option value="">Inside filter</option>
-                <option value="WORKERS_INSIDE">Workers Inside</option>
+                <option value="ASSOCIATES_INSIDE">Associates Inside</option>
                 <option value="VISITORS_INSIDE">Visitors Inside</option>
               </select>
             </div>
@@ -473,9 +486,9 @@
       <section class="page" id="page-canteen" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Canteen</div>
+            <div class="eyebrow">Workforce360 · Canteen</div>
             <h1 class="page-title">Canteen Meal Scanner</h1>
-            <p class="page-subtitle">Eligible workers and visitors with an accepted gate entry may scan once per business day.</p>
+            <p class="page-subtitle">Associates and visitors with an accepted gate entry may scan once per meal. Breakfast 7–9 AM · Lunch 11 AM–2 PM · Supper 3–6 PM · Dinner 7–9 PM.</p>
           </div>
         </div>
         <div class="scanner-grid">
@@ -488,7 +501,7 @@
                 <span class="qr-status" id="canteen-qr-status" role="status" aria-live="polite">Use your camera to scan a QR code.</span>
               </div>
               <p class="scan-hint">Only QR codes are accepted. Camera access is required.</p>
-              <p class="scan-hint">One meal scan per person per business day. Gate entry required.</p>
+              <p class="scan-hint">One scan per meal per person per day. Gate entry required.</p>
             </form>
             <div id="canteen-result" class="result-card" aria-live="polite" style="display:none"></div>
           </div>
@@ -506,7 +519,7 @@
       <section class="page" id="page-canteen-history" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">ABB Plant 3 · Canteen Reports</div>
+            <div class="eyebrow">Workforce360 · Canteen Reports</div>
             <h1 class="page-title">Canteen Transactions</h1>
             <p class="page-subtitle">Daily scan totals and eligibility audit.</p>
           </div>
@@ -526,9 +539,16 @@
               </select>
               <select class="filter-input" id="canteen-type-filter" aria-label="Filter person type">
                 <option value="">All types</option>
-                <option value="WORKER">Worker</option>
+                <option value="ASSOCIATE">Associate</option>
                 <option value="VISITOR">Visitor</option>
                 <option value="UNKNOWN">Unknown</option>
+              </select>
+              <select class="filter-input" id="canteen-meal-filter" aria-label="Filter meal type">
+                <option value="">All meals</option>
+                <option value="Breakfast">Breakfast</option>
+                <option value="Lunch">Lunch</option>
+                <option value="Supper">Supper</option>
+                <option value="Dinner">Dinner</option>
               </select>
             </div>
             <button class="btn btn-secondary btn-sm" id="canteen-filter-reset" type="button">Reset filters</button>
@@ -539,7 +559,7 @@
               <thead>
                 <tr>
                   <th>Photo</th><th>Name</th><th>Time</th><th>Person ID</th><th>Type</th>
-                  <th>Gate Entry</th><th>Result</th><th>Reason</th>
+                  <th>Meal</th><th>Gate Entry</th><th>Result</th><th>Reason</th>
                 </tr>
               </thead>
               <tbody id="canteen-history-rows"></tbody>
@@ -551,12 +571,12 @@
     </div><!-- /content -->
 
     <footer class="footer" style="padding:0 32px 20px">
-      ABB Workforce360 <span>·</span> Plant 3 Operations &amp; Services
+      Workforce360 <span>·</span> Operations &amp; Services
     </footer>
   </div><!-- /main-wrap -->
 
 </div><!-- /shell -->
 
-<script src="{% static 'webapp/app.js' %}?v=20261029-6" defer></script>
+<script src="{% static 'webapp/app.js' %}?v=20261105-1" defer></script>
 </body>
 </html>

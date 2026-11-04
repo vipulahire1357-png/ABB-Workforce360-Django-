@@ -1,16 +1,23 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import String, Integer, Date, DateTime, ForeignKey, CheckConstraint, Index
+from sqlalchemy import String, Integer, Date, DateTime, ForeignKey, CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.db import Base
 
 def utcnow(): return datetime.now(timezone.utc)
 
-class Worker(Base):
-    __tablename__ = "workers"
-    __table_args__ = (CheckConstraint("status IN ('Active','Inactive')", name="ck_worker_status"), Index("ix_workers_name", "name"),)
+class Associate(Base):
+    """An associate (formerly 'worker') registered in the Workforce360 system."""
+    __tablename__ = "workers"  # Keep physical table name for backward compatibility with existing data
+    __table_args__ = (
+        CheckConstraint("status IN ('Active','Inactive')", name="ck_worker_status"),
+        Index("ix_workers_name", "name"),
+        UniqueConstraint("contact_no", name="uq_associate_contact"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    worker_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
-    worker_id: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    # associate_no stores the sequential ID like WF-A-1
+    associate_no: Mapped[str] = mapped_column("worker_no", String(40), unique=True, nullable=False, index=True)
+    # associate_id stores the unique HMAC-based identifier
+    associate_id: Mapped[str] = mapped_column("worker_id", String(40), unique=True, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     contractor_name: Mapped[str] = mapped_column(String(120), nullable=False)
     joining_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -22,6 +29,13 @@ class Worker(Base):
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="Active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    qr_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+# Backward-compatible alias so imports like `from backend.models import Worker` still work
+# during the transition period. New code should use Associate.
+Worker = Associate
+
 
 class Sequence(Base):
     __tablename__ = "sequences"
@@ -73,12 +87,13 @@ class GateTransaction(Base):
     event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     scan_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     person_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
-    person_type: Mapped[str] = mapped_column(String(10), nullable=False)  # WORKER, VISITOR
+    person_type: Mapped[str] = mapped_column(String(10), nullable=False)  # ASSOCIATE, VISITOR (WORKER kept in historical records)
     event_type: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ENTRY, EXIT
     qr_code_scanned: Mapped[str] = mapped_column("barcode_scanned", String(120), nullable=False)
     validation_result: Mapped[str] = mapped_column(String(10), nullable=False)  # ACCEPTED, REJECTED
     rejection_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
     operator_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("admins.id"), nullable=True)
+    remark: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
 class CanteenTransaction(Base):
@@ -88,14 +103,14 @@ class CanteenTransaction(Base):
         Index("ix_canteen_business_date", "business_date"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Legacy column name retained for existing SQLite databases; it stores either a worker or visitor ID.
-    worker_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
-    person_type: Mapped[str] = mapped_column(String(10), nullable=False, default="WORKER")
+    # Legacy column name retained for existing SQLite databases; stores either an associate or visitor ID.
+    person_id: Mapped[str] = mapped_column("worker_id", String(40), nullable=False, index=True)
+    person_type: Mapped[str] = mapped_column(String(10), nullable=False, default="ASSOCIATE")
     business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     scan_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     gate_entry_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("gate_transactions.id"), nullable=True)
     operator_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("admins.id"), nullable=True)
     scan_result: Mapped[str] = mapped_column(String(10), nullable=False)  # ACCEPTED, REJECTED
     rejection_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
-
-
+    meal_type: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    person_name: Mapped[str | None] = mapped_column(String(120), nullable=True)

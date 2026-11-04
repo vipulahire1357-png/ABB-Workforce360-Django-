@@ -20,7 +20,18 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
     now = now_local()
     expiration = now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # Atomic visitor number allocation — same SQLite UPDATE pattern as workers
+    # Check for duplicate Aadhaar among active visitors
+    from backend.services.identity import encrypt_aadhaar as _enc
+    normalized_aadhaar = aadhaar_no.strip().replace(" ", "")
+
+    # Check duplicate contact
+    existing_contact = db.scalar(
+        select(Visitor).where(Visitor.contact_no == contact_no, Visitor.status == "Active")
+    )
+    if existing_contact:
+        raise ValueError("Contact number already registered for an active visitor.")
+
+    # Atomic visitor number allocation
     db.execute(
         Sequence.__table__.insert().prefix_with("OR IGNORE")
         .values(name="visitor_no", value=0)
@@ -31,7 +42,7 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
         .returning(Sequence.value)
     ).scalar_one()
 
-    visitor_no = f"ABB-P3-V-{seq}"
+    visitor_no = f"WF-V-{seq}"
     visitor_id = new_visitor_id(visitor_no, aadhaar_no)
 
     visitor = Visitor(

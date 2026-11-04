@@ -20,9 +20,9 @@ def validate_photo(data: bytes, *, required: bool = True) -> bytes | None:
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError): raise ValueError("Photo is not a valid JPEG image")
     return data
 
-def save_photo(worker_id: str, data: bytes) -> Path:
-    settings.upload_dir.mkdir(parents=True, exist_ok=True)
-    target = settings.upload_dir / f"{worker_id}.jpg"
+def save_photo(associate_id: str, data: bytes, *, upload_dir: Path | None = None) -> Path:
+    target_dir = upload_dir or settings.upload_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{associate_id}.jpg"
     target.write_bytes(data)
     return target
-

@@ -1,4 +1,4 @@
-"""Django presentation and HTTP layer over the preserved Workforce360 domain services.
+"""Django presentation and HTTP layer over the Workforce360 domain services.
 
 The existing SQLAlchemy schema is intentionally retained in place so this web
 layer can use the current local database and records without a lossy conversion.
@@ -18,9 +18,9 @@ from sqlalchemy import func, select
 
 from backend import db as legacy_db
 from backend.config import settings as app_settings
-from backend.models import Admin, Worker, Visitor, GateTransaction, CanteenTransaction, Sequence
-from webapp.forms import WorkerRegistrationForm, VisitorRegistrationForm, WorkerStatusForm
-from backend.services.identity import new_worker_id, encrypt_aadhaar
+from backend.models import Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence
+from webapp.forms import AssociateRegistrationForm, VisitorRegistrationForm, AssociateStatusForm
+from backend.services.identity import new_associate_id, encrypt_aadhaar
 from backend.services.photos import MAX_BYTES, validate_photo
 from backend.services import gate as gate_service, canteen as canteen_service
 from backend.services.visitors import register_visitor, expire_stale_visitors, serialize_visitor
@@ -72,14 +72,16 @@ def database():
     return legacy_db.SessionLocal()
 
 
-def serialize_worker(worker):
+def serialize_associate(associate):
     return {
-        "worker_id": worker.worker_id, "worker_no": worker.worker_no,
-        "name": worker.name, "contractor_name": worker.contractor_name,
-        "joining_date": worker.joining_date.isoformat(), "contact_no": worker.contact_no,
-        "emergency_contact": worker.emergency_contact,
-        "aadhaar_masked": f"XXXX XXXX {worker.aadhaar_last4}",
-        "photo_url": f"/api/workers/{worker.worker_id}/photo", "status": worker.status,
+        "associate_id": associate.associate_id, "associate_no": associate.associate_no,
+        "name": associate.name, "contractor_name": associate.contractor_name,
+        "joining_date": associate.joining_date.isoformat(), "contact_no": associate.contact_no,
+        "emergency_contact": associate.emergency_contact,
+        "aadhaar_masked": f"XXXX XXXX {associate.aadhaar_last4}",
+        "photo_url": f"/api/associates/{associate.associate_id}/photo", "status": associate.status,
+        # Backward-compatible aliases
+        "worker_id": associate.associate_id, "worker_no": associate.associate_no,
     }
 
 
@@ -89,15 +91,17 @@ def serialize_gate(row, name=None, photo_url=None):
             "person_id": row.person_id, "person_type": row.person_type,
             "event_type": row.event_type, "qr_code_scanned": row.qr_code_scanned,
             "validation_result": row.validation_result, "rejection_reason": row.rejection_reason,
-            "operator_id": row.operator_id, "name": name, "photo_url": photo_url}
+            "operator_id": row.operator_id, "name": name, "photo_url": photo_url,
+            "remark": row.remark}
 
 
 def serialize_canteen(row, name=None, photo_url=None):
-    return {"id": row.id, "person_id": row.worker_id, "worker_id": row.worker_id,
+    return {"id": row.id, "person_id": row.person_id,
             "person_type": row.person_type, "business_date": row.business_date.isoformat(),
             "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
             "gate_entry_id": row.gate_entry_id, "operator_id": row.operator_id,
             "scan_result": row.scan_result, "rejection_reason": row.rejection_reason,
+            "meal_type": row.meal_type, "person_name": row.person_name,
             "name": name, "photo_url": photo_url}
 
 
@@ -106,9 +110,9 @@ def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
     ids = {getattr(r, id_attr) for r in rows_with_person_id}
     person_map = {}
     if ids:
-        workers = db.scalars(select(Worker).where(Worker.worker_id.in_(ids))).all()
-        for w in workers:
-            person_map[w.worker_id] = (w.name, f"/api/workers/{w.worker_id}/photo")
+        associates = db.scalars(select(Associate).where(Associate.associate_id.in_(ids))).all()
+        for a in associates:
+            person_map[a.associate_id] = (a.name, f"/api/associates/{a.associate_id}/photo")
         visitor_ids = ids - set(person_map.keys())
         if visitor_ids:
             visitors_found = db.scalars(select(Visitor).where(Visitor.visitor_id.in_(visitor_ids))).all()
@@ -196,8 +200,8 @@ def logout_view(request):
 def summary(request):
     db = database()
     try:
-        total = db.scalar(select(func.count()).select_from(Worker)) or 0
-        active = db.scalar(select(func.count()).select_from(Worker).where(Worker.status == "Active")) or 0
+        total = db.scalar(select(func.count()).select_from(Associate)) or 0
+        active = db.scalar(select(func.count()).select_from(Associate).where(Associate.status == "Active")) or 0
         return JsonResponse({"total": total, "active": active, "inactive": total - active})
     finally:
         db.close()
@@ -205,11 +209,11 @@ def summary(request):
 
 @require_http_methods(["GET", "POST"])
 @roles("ADMIN", "GATE", "CANTEEN")
-def workers(request):
+def associates(request):
     db = database()
     try:
         if request.method == "POST":
-            form = WorkerRegistrationForm(data=request.POST, files=request.FILES)
+            form = AssociateRegistrationForm(data=request.POST, files=request.FILES)
             if not form.is_valid():
                 return api_error("Invalid registration details", 422)
             values = form.domain_value
@@ -219,46 +223,74 @@ def workers(request):
                 return api_error(str(error), 422)
             if not app_settings.aadhaar_encryption_key:
                 return api_error("Aadhaar encryption is not configured", 503)
-            if not app_settings.worker_id_secret:
-                return api_error("Worker ID generation is not configured", 503)
+            if not app_settings.effective_associate_secret:
+                return api_error("Associate ID generation is not configured", 503)
             saved = None
             try:
                 db.rollback()
                 db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-                db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="worker_no", value=0))
-                number = db.execute(update(Sequence).where(Sequence.name == "worker_no").values(value=Sequence.value + 1).returning(Sequence.value)).scalar_one()
-                worker_no = f"ABB-P3-W-{number}"
-                worker_id = new_worker_id(worker_no, values.aadhaar_no)
+
+                # Duplicate Aadhaar check
+                normalized_aadhaar = values.aadhaar_no.strip().replace(" ", "")
+                existing_aadhaar = db.scalar(
+                    select(Associate).where(Associate.aadhaar_last4 == normalized_aadhaar[-4:])
+                )
+                if existing_aadhaar:
+                    # Decrypt and compare full Aadhaar
+                    try:
+                        from cryptography.fernet import Fernet
+                        fernet = Fernet(app_settings.aadhaar_encryption_key.encode())
+                        stored_aadhaar = fernet.decrypt(existing_aadhaar.aadhaar_encrypted.encode()).decode()
+                        if stored_aadhaar == normalized_aadhaar:
+                            return api_error("Aadhaar number already registered.", 409)
+                    except Exception:
+                        pass  # If decryption fails, allow registration (different key scenario)
+
+                # Duplicate contact check
+                existing_contact = db.scalar(
+                    select(Associate).where(Associate.contact_no == values.contact_no)
+                )
+                if existing_contact:
+                    return api_error("Contact number already registered.", 409)
+
+                db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="associate_no", value=0))
+                number = db.execute(update(Sequence).where(Sequence.name == "associate_no").values(value=Sequence.value + 1).returning(Sequence.value)).scalar_one()
+                associate_no = f"WF-A-{number}"
+                associate_id = new_associate_id(associate_no, values.aadhaar_no)
                 app_settings.upload_dir.mkdir(parents=True, exist_ok=True)
-                saved = app_settings.upload_dir / f"{worker_id}.jpg"
+                saved = app_settings.upload_dir / f"{associate_id}.jpg"
                 saved.write_bytes(photo)
-                worker = Worker(worker_no=worker_no, worker_id=worker_id, name=values.name,
+                associate = Associate(associate_no=associate_no, associate_id=associate_id, name=values.name,
                     contractor_name=values.contractor_name, joining_date=values.joining_date,
                     contact_no=values.contact_no, emergency_contact=values.emergency_contact,
                     aadhaar_encrypted=encrypt_aadhaar(values.aadhaar_no), aadhaar_last4=values.aadhaar_no[-4:],
                     photo_path=saved.name, status="Active")
-                db.add(worker); db.flush(); db.commit()
-                return JsonResponse(serialize_worker(worker), status=201)
-            except Exception:
+                db.add(associate); db.flush(); db.commit()
+                return JsonResponse(serialize_associate(associate), status=201)
+            except Exception as exc:
                 db.rollback()
                 if saved:
                     saved.unlink(missing_ok=True)
+                # Re-raise known validation errors
+                if hasattr(exc, 'args') and exc.args and isinstance(exc.args[0], str) and ("already registered" in exc.args[0].lower()):
+                    return api_error(exc.args[0], 409)
                 return api_error("Registration could not be completed", 409)
         page = max(1, int(request.GET.get("page", 1)))
         page_size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        sort = request.GET.get("sort", "worker_no")
+        sort = request.GET.get("sort", "associate_no")
         direction = request.GET.get("direction", "asc")
-        fields = {"worker_no": Worker.worker_no, "name": Worker.name, "joining_date": Worker.joining_date, "status": Worker.status}
-        field = fields.get(sort, Worker.worker_no)
-        stmt = select(Worker)
+        fields = {"associate_no": Associate.associate_no, "worker_no": Associate.associate_no,
+                   "name": Associate.name, "joining_date": Associate.joining_date, "status": Associate.status}
+        field = fields.get(sort, Associate.associate_no)
+        stmt = select(Associate)
         name = request.GET.get("name", "")[:100]
         if name:
-            stmt = stmt.where(Worker.name.ilike(f"%{name}%"))
+            stmt = stmt.where(Associate.name.ilike(f"%{name}%"))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         order = field.desc() if direction == "desc" else field.asc()
         rows = db.scalars(stmt.order_by(order).offset((page - 1) * page_size).limit(page_size)).all()
-        counts = {status: db.scalar(select(func.count()).select_from(Worker).where(Worker.status == status)) or 0 for status in ("Active", "Inactive")}
-        return JsonResponse({"items": [serialize_worker(w) for w in rows], "page": page, "page_size": page_size,
+        counts = {status: db.scalar(select(func.count()).select_from(Associate).where(Associate.status == status)) or 0 for status in ("Active", "Inactive")}
+        return JsonResponse({"items": [serialize_associate(a) for a in rows], "page": page, "page_size": page_size,
             "total": total, "active": counts["Active"], "inactive": counts["Inactive"]})
     except ValueError:
         return api_error("Invalid pagination", 422)
@@ -266,84 +298,117 @@ def workers(request):
         db.close()
 
 
+# Backward-compatible alias
+workers = associates
+
+
 @require_GET
 @roles("ADMIN", "GATE", "CANTEEN")
-def worker_search(request):
+def associate_search(request):
     query = request.GET.get("q", "").strip()[:80]
     db = database()
     try:
-        rows = db.scalars(select(Worker).where(Worker.name.ilike(f"%{query}%")).order_by(Worker.name).limit(20)).all() if query else []
-        return JsonResponse([{"worker_id": w.worker_id, "name": w.name, "worker_no": w.worker_no} for w in rows], safe=False)
+        rows = db.scalars(select(Associate).where(Associate.name.ilike(f"%{query}%")).order_by(Associate.name).limit(20)).all() if query else []
+        return JsonResponse([{"associate_id": a.associate_id, "name": a.name, "associate_no": a.associate_no,
+                              "worker_id": a.associate_id, "worker_no": a.associate_no} for a in rows], safe=False)
     finally:
         db.close()
 
 
-def find_worker(db, worker_id):
-    return db.scalar(select(Worker).where(Worker.worker_id == worker_id))
+# Backward-compatible alias
+worker_search = associate_search
+
+
+def find_associate(db, associate_id):
+    return db.scalar(select(Associate).where(Associate.associate_id == associate_id))
 
 
 @require_GET
 @roles("ADMIN", "GATE", "CANTEEN")
-def worker_detail(request, worker_id):
+def associate_detail(request, associate_id):
     db = database()
     try:
-        worker = find_worker(db, worker_id)
-        return JsonResponse(serialize_worker(worker)) if worker else api_error("Worker not found", 404)
+        associate = find_associate(db, associate_id)
+        return JsonResponse(serialize_associate(associate)) if associate else api_error("Associate not found", 404)
     finally:
         db.close()
+
+
+# Backward-compatible alias
+worker_detail = associate_detail
 
 
 @require_http_methods(["POST", "PATCH"])
 @roles("ADMIN", "GATE", "CANTEEN")
-def worker_status(request, worker_id):
+def associate_status(request, associate_id):
     body = parse_body(request) or {}
-    form = WorkerStatusForm(data=body)
+    form = AssociateStatusForm(data=body)
     if not form.is_valid():
         return api_error("Status must be Active or Inactive", 422)
     status = form.cleaned_data["status"]
     db = database()
     try:
-        worker = find_worker(db, worker_id)
-        if not worker:
-            return api_error("Worker not found", 404)
-        worker.status = status; db.commit()
-        return JsonResponse(serialize_worker(worker))
+        associate = find_associate(db, associate_id)
+        if not associate:
+            return api_error("Associate not found", 404)
+        associate.status = status; db.commit()
+        return JsonResponse(serialize_associate(associate))
     finally:
         db.close()
 
 
+# Backward-compatible alias
+worker_status = associate_status
+
+
 @require_GET
 @roles("ADMIN", "GATE", "CANTEEN")
-def worker_photo(request, worker_id):
+def associate_photo(request, associate_id):
     db = database()
     try:
-        worker = find_worker(db, worker_id)
-        path = app_settings.upload_dir / Path(worker.photo_path).name if worker else None
-        if not path or not path.is_file():
+        associate = find_associate(db, associate_id)
+        if not associate:
+            return api_error("Photo not found", 404)
+        photo_name = Path(associate.photo_path).name
+        path = app_settings.upload_dir / photo_name
+        if not path.is_file():
+            # Backward compat: try old 'workers' directory
+            old_path = app_settings.upload_dir.parent / "workers" / photo_name
+            if old_path.is_file():
+                path = old_path
+        if not path.is_file():
             return api_error("Photo not found", 404)
         return FileResponse(path.open("rb"), content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
     finally:
         db.close()
 
 
+# Backward-compatible alias
+worker_photo = associate_photo
+
+
 @require_GET
 @roles("ADMIN", "GATE", "CANTEEN")
-def worker_card(request, worker_id):
+def associate_card(request, associate_id):
     db = database()
     try:
-        worker = find_worker(db, worker_id)
-        if not worker:
-            return api_error("Worker not found", 404)
+        associate = find_associate(db, associate_id)
+        if not associate:
+            return api_error("Associate not found", 404)
         try:
-            pdf = card_pdf(worker)
+            pdf = card_pdf(associate)
         except CardAssetError:
             return api_error("ID card cannot be generated because a required image asset is missing or invalid", 503)
         response = HttpResponse(pdf, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="{worker.worker_no}.pdf"'
+        response["Content-Disposition"] = f'attachment; filename="{associate.associate_no}.pdf"'
         response["Cache-Control"] = "private, no-store"
         return response
     finally:
         db.close()
+
+
+# Backward-compatible alias
+worker_card = associate_card
 
 
 @require_POST
@@ -368,6 +433,29 @@ def gate_scan(request):
         db.close()
 
 
+@require_POST
+@roles("ADMIN", "GATE")
+def manual_exit(request):
+    """Process a manual exit request."""
+    body = parse_body(request) or {}
+    qr_code = str(body.get("qr_code", "")).strip()
+    if not qr_code or len(qr_code) > 120:
+        return api_error("Invalid QR code", 422)
+    db = database()
+    try:
+        db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
+        result = gate_service.process_manual_exit(db, qr_code, request.operator["id"])
+        db.commit()
+        return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
+            "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
+            "transaction_id": result.transaction_id})
+    except Exception:
+        db.rollback()
+        return api_error("Manual exit could not be completed", 409)
+    finally:
+        db.close()
+
+
 @require_GET
 @roles("ADMIN", "GATE")
 def gate_history(request):
@@ -378,7 +466,11 @@ def gate_history(request):
         if request.GET.get("event_date"):
             stmt = stmt.where(GateTransaction.event_date == date.fromisoformat(request.GET["event_date"]))
         if request.GET.get("person_type"):
-            stmt = stmt.where(GateTransaction.person_type == request.GET["person_type"].upper())
+            pt = request.GET["person_type"].upper()
+            # Accept both legacy WORKER and new ASSOCIATE
+            if pt == "WORKER":
+                pt = "ASSOCIATE"
+            stmt = stmt.where(GateTransaction.person_type == pt)
         if request.GET.get("event_type"):
             stmt = stmt.where(GateTransaction.event_type == request.GET["event_type"].upper())
         if request.GET.get("person_id"):
@@ -387,7 +479,7 @@ def gate_history(request):
             stmt = stmt.where(GateTransaction.validation_result == request.GET["result"].upper())
         presence = request.GET.get("presence", "").upper()
         if presence:
-            presence_types = {"WORKERS_INSIDE": "WORKER", "VISITORS_INSIDE": "VISITOR"}
+            presence_types = {"ASSOCIATES_INSIDE": "ASSOCIATE", "WORKERS_INSIDE": "ASSOCIATE", "VISITORS_INSIDE": "VISITOR"}
             if presence not in presence_types:
                 return api_error("Invalid presence filter", 422)
             latest_presence = select(
@@ -400,7 +492,7 @@ def gate_history(request):
                     order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
                 ).label("position"),
             ).where(
-                GateTransaction.person_type.in_(("WORKER", "VISITOR")),
+                GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
                 GateTransaction.validation_result == "ACCEPTED",
                 GateTransaction.event_type.in_(("ENTRY", "EXIT")),
             ).subquery()
@@ -433,7 +525,7 @@ def gate_report(request):
         person_events = db.scalars(
             select(GateTransaction)
             .where(
-                GateTransaction.person_type.in_(("WORKER", "VISITOR")),
+                GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
                 GateTransaction.validation_result == "ACCEPTED",
                 GateTransaction.event_type.in_(("ENTRY", "EXIT")),
             )
@@ -448,10 +540,14 @@ def gate_report(request):
         return JsonResponse({"date": target.isoformat(), "total_transactions": len(rows),
             "accepted_entries": sum(row.event_type == "ENTRY" for row in accepted),
             "accepted_exits": sum(row.event_type == "EXIT" for row in accepted),
-            "estimated_workers_inside": sum(event.person_type == "WORKER" for event in inside_rows),
+            "estimated_associates_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
             "estimated_visitors_inside": sum(event.person_type == "VISITOR" for event in inside_rows),
-            "workers_inside": [person for person in inside_people if person["person_type"] == "WORKER"],
+            # Backward-compatible aliases
+            "estimated_workers_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
+            "associates_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
             "visitors_inside": [person for person in inside_people if person["person_type"] == "VISITOR"],
+            # Backward-compatible aliases
+            "workers_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
             "rejected": sum(row.validation_result == "REJECTED" for row in rows),
             "unique_persons": len({row.person_id for row in accepted}),
             "transactions": [serialize_gate(row, *transaction_details.get(row.person_id, (None, None))) for row in rows]})
@@ -489,6 +585,11 @@ def visitors(request):
                     saved.write_bytes(photo); visitor.photo_path = saved.name; db.flush()
                 db.commit()
                 return JsonResponse(serialize_visitor(visitor), status=201)
+            except ValueError as ve:
+                db.rollback()
+                if saved:
+                    saved.unlink(missing_ok=True)
+                return api_error(str(ve), 409)
             except Exception:
                 db.rollback()
                 if saved:
@@ -569,7 +670,8 @@ def canteen_scan(request):
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
         result = canteen_service.process_scan(db, qr_code, request.operator["id"]); db.commit()
         return JsonResponse({"accepted": result.accepted, "reason": result.reason, "person": result.person,
-            "gate_entry_time": result.gate_entry_time, "transaction_id": result.transaction_id})
+            "gate_entry_time": result.gate_entry_time, "transaction_id": result.transaction_id,
+            "meal_type": result.meal_type})
     except Exception:
         db.rollback(); return api_error("Canteen scan could not be completed", 409)
     finally:
@@ -610,15 +712,20 @@ def canteen_history(request):
             stmt = stmt.where(CanteenTransaction.business_date == date.fromisoformat(request.GET["business_date"]))
         person_id = request.GET.get("person_id") or request.GET.get("worker_id")
         if person_id:
-            stmt = stmt.where(CanteenTransaction.worker_id == person_id.strip().upper())
+            stmt = stmt.where(CanteenTransaction.person_id == person_id.strip().upper())
         if request.GET.get("result"):
             stmt = stmt.where(CanteenTransaction.scan_result == request.GET["result"].upper())
         if request.GET.get("person_type"):
-            stmt = stmt.where(CanteenTransaction.person_type == request.GET["person_type"].upper())
+            pt = request.GET["person_type"].upper()
+            if pt == "WORKER":
+                pt = "ASSOCIATE"
+            stmt = stmt.where(CanteenTransaction.person_type == pt)
+        if request.GET.get("meal_type"):
+            stmt = stmt.where(CanteenTransaction.meal_type == request.GET["meal_type"])
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         rows = db.scalars(stmt.order_by(CanteenTransaction.scan_timestamp.desc()).offset((page - 1) * size).limit(size)).all()
-        pmap = _resolve_person_details(db, rows, "worker_id")
-        items = [serialize_canteen(r, *pmap.get(r.worker_id, (None, None))) for r in rows]
+        pmap = _resolve_person_details(db, rows, "person_id")
+        items = [serialize_canteen(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
     except ValueError:
         return api_error("Invalid filter", 422)
@@ -635,13 +742,27 @@ def canteen_report(request):
         rows = list(db.scalars(select(CanteenTransaction).where(CanteenTransaction.business_date == target).order_by(CanteenTransaction.scan_timestamp.asc())))
         accepted = [r for r in rows if r.scan_result == "ACCEPTED"]
         rejected = [r for r in rows if r.scan_result == "REJECTED"]
-        person_details = _resolve_person_details(db, rows, "worker_id")
+        person_details = _resolve_person_details(db, rows, "person_id")
+        # Per-meal statistics
+        meal_stats = {}
+        for meal_name in ("Breakfast", "Lunch", "Supper", "Dinner"):
+            meal_accepted = [r for r in accepted if r.meal_type == meal_name]
+            meal_stats[meal_name.lower()] = {
+                "total": len(meal_accepted),
+                "associates": len({r.person_id for r in meal_accepted if r.person_type == "ASSOCIATE"}),
+                "visitors": len({r.person_id for r in meal_accepted if r.person_type == "VISITOR"}),
+            }
         return JsonResponse({"date": target.isoformat(), "total_scans": len(rows), "successful_scans": len(accepted),
-            "unique_people": len({r.worker_id for r in accepted}), "unique_workers": len({r.worker_id for r in accepted if r.person_type == "WORKER"}),
-            "unique_visitors": len({r.worker_id for r in accepted if r.person_type == "VISITOR"}), "rejected_scans": len(rejected),
-            "duplicate_attempts": sum(r.rejection_reason == "ALREADY_SCANNED" for r in rejected),
+            "unique_people": len({r.person_id for r in accepted}),
+            "unique_associates": len({r.person_id for r in accepted if r.person_type == "ASSOCIATE"}),
+            "unique_visitors": len({r.person_id for r in accepted if r.person_type == "VISITOR"}),
+            # Backward-compatible alias
+            "unique_workers": len({r.person_id for r in accepted if r.person_type == "ASSOCIATE"}),
+            "rejected_scans": len(rejected),
+            "duplicate_attempts": sum(r.rejection_reason == "MEAL_ALREADY_CONSUMED" for r in rejected),
             "no_gate_entry": sum(r.rejection_reason == "NO_GATE_ENTRY" for r in rejected),
-            "transactions": [serialize_canteen(r, *person_details.get(r.worker_id, (None, None))) for r in rows]})
+            "meal_stats": meal_stats,
+            "transactions": [serialize_canteen(r, *person_details.get(r.person_id, (None, None))) for r in rows]})
     except ValueError:
         return api_error("Invalid report date", 422)
     finally:

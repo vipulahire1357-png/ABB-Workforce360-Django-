@@ -25,7 +25,7 @@ LOGO_W, LOGO_H = 22 * mm, 9 * mm
 
 
 class CardAssetError(Exception):
-    """A required stored worker image or official logo is missing or invalid."""
+    """A required stored associate image or official logo is missing or invalid."""
 
 
 def _font_names() -> tuple[str, str]:
@@ -103,7 +103,7 @@ def _draw_lines_centered(c: canvas.Canvas, lines: list[str], center_x: float, y:
 def _draw_logo(c: canvas.Canvas, x: float, y: float, box_w: float, box_h: float) -> None:
     logo = settings.logo_path
     if not logo.is_file():
-        raise CardAssetError("The official ABB logo asset is missing.")
+        raise CardAssetError("The official Workforce360 logo asset is missing.")
 
     try:
         if logo.suffix.lower() == ".svg":
@@ -122,14 +122,14 @@ def _draw_logo(c: canvas.Canvas, x: float, y: float, box_w: float, box_h: float)
         else:
             c.drawImage(ImageReader(str(logo)), x, y, width=box_w, height=box_h, preserveAspectRatio=True, mask="auto", anchor="c")
     except Exception as exc:
-        raise CardAssetError("The official ABB logo asset is invalid.") from exc
+        raise CardAssetError("The official Workforce360 logo asset is invalid.") from exc
 
 
 def _draw_header(c: canvas.Canvas, title: str, regular: str, bold: str) -> None:
-    _draw_logo(c, 4 * mm, H - 11 * mm, 15 * mm, 6 * mm)
+    _draw_logo(c, 4 * mm, H - 13.5 * mm, W - 8 * mm, 9.5 * mm)
     c.setFillColor(NAVY)
     c.setFont(bold, 6.8)
-    c.drawString(4 * mm, H - 16 * mm, title)
+    c.drawString(4 * mm, H - 17.5 * mm, title)
 
 
 def _draw_card_base(c: canvas.Canvas) -> None:
@@ -165,12 +165,18 @@ def _format_contact(value: str) -> str:
     return digits
 
 
-def _photo_reader(worker) -> ImageReader:
-    photo_path = settings.upload_dir / Path(worker.photo_path).name
+def _photo_reader(associate) -> ImageReader:
+    photo_name = Path(associate.photo_path).name
+    photo_path = settings.upload_dir / photo_name
+    if not photo_path.is_file():
+        # Backward compat: try old 'workers' directory
+        old_path = settings.upload_dir.parent / "workers" / photo_name
+        if old_path.is_file():
+            photo_path = old_path
     try:
         with Image.open(photo_path) as source:
             if source.format not in ("JPEG", "JPG"):
-                raise CardAssetError("The registered worker photo is not a valid JPEG.")
+                raise CardAssetError("The registered associate photo is not a valid JPEG.")
             oriented = ImageOps.exif_transpose(source).convert("RGB")
             target_size = (round(24 * mm / 25.4 * 300), round(29 * mm / 25.4 * 300))
             portrait = ImageOps.fit(oriented, target_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.43))
@@ -181,42 +187,41 @@ def _photo_reader(worker) -> ImageReader:
     except CardAssetError:
         raise
     except (FileNotFoundError, UnidentifiedImageError, OSError, ValueError) as exc:
-        raise CardAssetError("The registered worker photo is missing or invalid.") from exc
+        raise CardAssetError("The registered associate photo is missing or invalid.") from exc
 
 
-def _draw_front(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
+def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
     _draw_card_base(c)
-    _draw_header(c, "ABB PLANT-3 WORKER ID", regular, bold)
+    _draw_header(c, "WORKFORCE360 ASSOCIATE ID", regular, bold)
 
     photo_x, photo_y, photo_w, photo_h = 15 * mm, 35.5 * mm, 24 * mm, 27 * mm
-    c.drawImage(_photo_reader(worker), photo_x, photo_y, width=photo_w, height=photo_h, preserveAspectRatio=False, mask="auto")
+    c.drawImage(_photo_reader(associate), photo_x, photo_y, width=photo_w, height=photo_h, preserveAspectRatio=False, mask="auto")
     c.setStrokeColor(HexColor("#000000")); c.setLineWidth(0.55)
     c.rect(photo_x, photo_y, photo_w, photo_h, fill=0, stroke=1)
 
     identity_x, identity_w = 4 * mm, W - 8 * mm
     c.setFillColor(NAVY)
     name_y, name_leading = photo_y - 3.8 * mm, 3.0 * mm
-    name_lines, name_size = _fit_lines(str(worker.name).upper(), bold, 8.2, 5.8, identity_w, 2)
+    name_lines, name_size = _fit_lines(str(associate.name).upper(), bold, 8.2, 5.8, identity_w, 2)
     _draw_lines_centered(c, name_lines, W / 2, name_y, bold, name_size, name_leading)
 
     contractor_y = name_y - (len(name_lines) - 1) * name_leading - 2.5 * mm
-    contractor_lines, contractor_size = _fit_lines(worker.contractor_name, bold, 6.8, 5.2, identity_w, 1)
+    contractor_lines, contractor_size = _fit_lines(associate.contractor_name, bold, 6.8, 5.2, identity_w, 1)
     _draw_lines_centered(c, contractor_lines, W / 2, contractor_y, bold, contractor_size, 2.8 * mm)
-    _draw_qr_code(c, worker.worker_id, 7.2 * mm, 18 * mm, regular)
+    _draw_qr_code(c, associate.associate_id, 7.2 * mm, 18 * mm, regular)
 
 
-def _draw_back(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
+def _draw_back(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
     _draw_card_base(c)
-    _draw_header(c, "ABB PLANT-3 WORKER DETAILS", regular, bold)
+    _draw_header(c, "ASSOCIATE DETAILS", regular, bold)
 
     rows = (
-        ("WORKER NO.", worker.worker_no),
-        ("JOINING DATE", worker.joining_date.strftime("%d/%m/%Y")),
-        ("CONTACT NO.", _format_contact(worker.contact_no)),
-        ("EMERGENCY CONTACT", _format_contact(worker.emergency_contact)),
+        ("ASSOCIATE NO.", associate.associate_no),
+        ("CONTACT NO.", _format_contact(associate.contact_no)),
+        ("EMERGENCY CONTACT", _format_contact(associate.emergency_contact)),
     )
     label_x, value_right = 5 * mm, W - 5 * mm
-    baselines = (62.5 * mm, 50.5 * mm, 38.5 * mm, 26.5 * mm)
+    baselines = (62.5 * mm, 46.5 * mm, 30.5 * mm)
     label_size, value_size = 5.8, 6.6
     for (label, value), baseline in zip(rows, baselines):
         c.setFillColor(MUTED)
@@ -241,14 +246,14 @@ def _draw_back(c: canvas.Canvas, worker, regular: str, bold: str) -> None:
         c.line(label_x, separator_y, value_right, separator_y)
 
 
-def card_pdf(worker) -> bytes:
-    """Build a deterministic, duplex-ready vertical CR80 PDF from a stored worker record."""
+def card_pdf(associate) -> bytes:
+    """Build a deterministic, duplex-ready vertical CR80 PDF from a stored associate record."""
     out = BytesIO()
     regular, bold = _font_names()
     c = canvas.Canvas(out, pagesize=(W, H), pageCompression=1, invariant=1)
-    _draw_front(c, worker, regular, bold)
+    _draw_front(c, associate, regular, bold)
     c.showPage()
-    _draw_back(c, worker, regular, bold)
+    _draw_back(c, associate, regular, bold)
     c.showPage()
     c.save()
     return out.getvalue()

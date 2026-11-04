@@ -1,4 +1,4 @@
-"""Visitor ID-card PDF generation — reuses worker card layout from cards.py."""
+"""Visitor ID-card PDF generation — reuses associate card layout from cards.py."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _visitor_photo_reader(visitor) -> ImageReader | None:
 
 def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> None:
     _draw_card_base(c)
-    _draw_header(c, "ABB PLANT-3 VISITOR ID", regular, bold)
+    _draw_header(c, "WORKFORCE360 VISITOR ID", regular, bold)
 
     # Photo (optional)
     photo_x, photo_y, photo_w, photo_h = 15 * mm, 35.5 * mm, 24 * mm, 27 * mm
@@ -87,7 +87,7 @@ def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> N
 
 def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> None:
     _draw_card_base(c)
-    _draw_header(c, "ABB PLANT-3 VISITOR DETAILS", regular, bold)
+    _draw_header(c, "WORKFORCE360 VISITOR DETAILS", regular, bold)
 
     rows = (
         ("VISITOR NO.", visitor.visitor_no),
@@ -120,7 +120,7 @@ def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> No
         c.line(label_x, baseline - 6 * mm, value_right, baseline - 6 * mm)
 
 def visitor_card_pdf(visitor) -> bytes:
-    """Build a two-page CR80 visitor ID-card PDF matching the worker card format."""
+    """Build a two-page CR80 visitor ID-card PDF matching the associate card format."""
     out = BytesIO()
     regular, bold = _font_names()
     c = canvas.Canvas(out, pagesize=(W, H), pageCompression=1, invariant=1)

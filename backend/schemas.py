@@ -2,7 +2,7 @@ import re
 from datetime import date
 from pydantic import BaseModel, Field, field_validator
 
-class WorkerCreate(BaseModel):
+class AssociateCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     contractor_name: str = Field(min_length=1, max_length=120)
     joining_date: date
@@ -28,6 +28,9 @@ class WorkerCreate(BaseModel):
         digits = re.sub(r"\s", "", v)
         if not re.fullmatch(r"\d{12}", digits): raise ValueError("Enter a 12-digit Aadhaar number")
         return digits
+
+# Backward compatibility alias
+WorkerCreate = AssociateCreate
 
 class StatusUpdate(BaseModel):
     status: str
@@ -74,5 +77,3 @@ class VisitorCreate(BaseModel):
         if not re.fullmatch(r"\d{12}", digits):
             raise ValueError("Enter a 12-digit Aadhaar number")
         return digits
-
-

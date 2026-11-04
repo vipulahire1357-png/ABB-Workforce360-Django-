@@ -1,5 +1,5 @@
 /* ============================================================
-   ABB Workforce360 — Application Logic v2
+   Workforce360 — Application Logic v3
    ============================================================ */
 (() => {
   "use strict";
@@ -53,6 +53,35 @@
     overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
   }
 
+  /* ---- Prompt dialog ---- */
+  function promptAction(title, message, inputLabel, confirmLabel, onConfirm) {
+    const overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    overlay.innerHTML = `<div class="confirm-dialog">
+      <h3>${title}</h3>
+      <p>${message}</p>
+      <div class="form-group" style="margin:12px 0">
+        <label class="form-label">${inputLabel}</label>
+        <input class="form-input" id="prompt-input" placeholder="Scan or paste ID…" autofocus>
+      </div>
+      <div class="confirm-actions">
+        <button class="btn btn-secondary" data-action="cancel">Cancel</button>
+        <button class="btn btn-primary" data-action="confirm">${confirmLabel}</button>
+      </div>
+    </div>`;
+    document.body.append(overlay);
+    overlay.querySelector('[data-action="cancel"]').addEventListener("click", () => overlay.remove());
+    overlay.querySelector('[data-action="confirm"]').addEventListener("click", () => {
+      const val = overlay.querySelector("#prompt-input").value.trim();
+      if (!val) return;
+      overlay.remove(); onConfirm(val);
+    });
+    overlay.querySelector("#prompt-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); overlay.querySelector('[data-action="confirm"]').click(); }
+    });
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  }
+
   /* ---- Button loading spinner ---- */
   function btnLoad(btn, loading) {
     if (!btn) return;
@@ -84,7 +113,6 @@
     if (!box) return;
     box.innerHTML = "";
     box.className = `toast ${isError ? "error" : "success"}`;
-    // Icon
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("fill", "currentColor");
     svg.setAttribute("width", "18"); svg.setAttribute("height", "18");
@@ -205,8 +233,9 @@
         photoCell.append(img);
       } else photoCell.textContent = "—";
       tr.append(photoCell);
-      cell(tr, person.name || "—", "cell-strong"); cell(tr, person.person_id || person.worker_id || "—", "cell-mono");
-      cell(tr, ({ WORKER: "Worker", VISITOR: "Visitor", UNKNOWN: "Unknown" })[person.person_type] || "Unknown");
+      cell(tr, person.name || "—", "cell-strong"); cell(tr, person.person_id || "—", "cell-mono");
+      const typeLabel = ({ ASSOCIATE: "Associate", VISITOR: "Visitor", UNKNOWN: "Unknown" })[person.person_type] || person.person_type || "Unknown";
+      cell(tr, typeLabel);
       cell(tr, person.event_type || (person.scan_result === "ACCEPTED" ? "Meal" : "—"));
       cell(tr, fmt(person.scan_timestamp)); body.append(tr);
     });
@@ -227,10 +256,10 @@
     return card;
   }
 
-  async function loadAllWorkers() {
-    const first = await api("/api/workers?page=1&page_size=100");
+  async function loadAllAssociates() {
+    const first = await api("/api/associates?page=1&page_size=100");
     const pages = await Promise.all(Array.from({ length: Math.ceil(first.total / 100) - 1 }, (_, i) =>
-      api(`/api/workers?page=${i + 2}&page_size=100`)));
+      api(`/api/associates?page=${i + 2}&page_size=100`)));
     return [first, ...pages].flatMap(page => page.items);
   }
 
@@ -269,12 +298,12 @@
   overlay?.addEventListener("click", closeSidebar);
 
   /* ---- Registration panel toggles ---- */
-  $("#toggle-worker-register")?.addEventListener("click", () => {
-    const panel = $("#worker-register-panel");
+  $("#toggle-associate-register")?.addEventListener("click", () => {
+    const panel = $("#associate-register-panel");
     if (panel) { panel.hidden = !panel.hidden; if (!panel.hidden) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   });
-  $("#worker-register-close")?.addEventListener("click", () => {
-    const panel = $("#worker-register-panel");
+  $("#associate-register-close")?.addEventListener("click", () => {
+    const panel = $("#associate-register-panel");
     if (panel) panel.hidden = true;
   });
   $("#toggle-visitor-register")?.addEventListener("click", () => {
@@ -286,9 +315,38 @@
     if (panel) panel.hidden = true;
   });
 
+  /* ---- Visitor Company Dropdown ---- */
+  const companySelect = $("#vf-company-select");
+  const companyOtherGroup = $("#vf-company-other-group");
+  const companyOtherInput = $("#vf-company");
+  const companyHidden = $("#vf-company-hidden");
+  if (companySelect) {
+    companySelect.addEventListener("change", () => {
+      const val = companySelect.value;
+      if (val === "ABB") {
+        companyHidden.value = "ABB";
+        if (companyOtherGroup) companyOtherGroup.hidden = true;
+        if (companyOtherInput) { companyOtherInput.required = false; companyOtherInput.value = ""; }
+      } else if (val === "OTHER") {
+        companyHidden.value = "";
+        if (companyOtherGroup) companyOtherGroup.hidden = false;
+        if (companyOtherInput) companyOtherInput.required = true;
+      } else {
+        companyHidden.value = "";
+        if (companyOtherGroup) companyOtherGroup.hidden = true;
+        if (companyOtherInput) { companyOtherInput.required = false; companyOtherInput.value = ""; }
+      }
+    });
+    if (companyOtherInput) {
+      companyOtherInput.addEventListener("input", () => {
+        companyHidden.value = companyOtherInput.value;
+      });
+    }
+  }
+
   /* ---- Photo Crop Modal ---- */
-  const CROP_RATIO = 8 / 9; // ID card photo: 24mm x 27mm
-  const CROP_OUT_W = 480;   // output px width
+  const CROP_RATIO = 8 / 9;
+  const CROP_OUT_W = 480;
   const CROP_OUT_H = Math.round(CROP_OUT_W / CROP_RATIO);
 
   function openCropModal(imageSrc) {
@@ -332,7 +390,6 @@
       img.onload = () => {
         imgW = img.naturalWidth; imgH = img.naturalHeight;
         const frameW = frame.clientWidth, frameH = frame.clientHeight;
-        // Fit image to fill frame initially
         const fitScale = Math.max(frameW / imgW, frameH / imgH);
         img.style.width = imgW * fitScale + "px";
         img.style.height = imgH * fitScale + "px";
@@ -357,7 +414,6 @@
         clampOffset(); updateTransform();
       });
 
-      // Mouse wheel zoom
       frame.addEventListener("wheel", (e) => {
         e.preventDefault();
         const delta = e.deltaY > 0 ? -5 : 5;
@@ -367,7 +423,6 @@
         clampOffset(); updateTransform();
       }, { passive: false });
 
-      // Drag to pan
       frame.addEventListener("pointerdown", (e) => {
         dragging = true; startX = e.clientX; startY = e.clientY;
         dragOX = offsetX; dragOY = offsetY;
@@ -394,7 +449,6 @@
       overlay.querySelector('[data-action="crop"]').addEventListener("click", () => {
         const frameW = frame.clientWidth, frameH = frame.clientHeight;
         const dispW = img.offsetWidth * scale, dispH = img.offsetHeight * scale;
-        // Visible region in original image coords
         const scaleToNat = imgW / (img.offsetWidth * scale);
         const visibleLeft = (dispW / 2 - offsetX - frameW / 2) * scaleToNat;
         const visibleTop = (dispH / 2 - offsetY - frameH / 2) * scaleToNat;
@@ -420,12 +474,10 @@
         const fr = new FileReader(); fr.onload = e => r(e.target.result); fr.readAsDataURL(file);
       });
       const croppedBlob = await openCropModal(dataUrl);
-      if (!croppedBlob) return; // user cancelled
-      // Replace the file input with the cropped blob
+      if (!croppedBlob) return;
       const dt = new DataTransfer();
       dt.items.add(new File([croppedBlob], "photo.jpg", { type: "image/jpeg" }));
       input.files = dt.files;
-      // Show preview
       if (preview) {
         preview.src = URL.createObjectURL(croppedBlob);
         preview.style.display = "block";
@@ -435,7 +487,6 @@
     btn?.addEventListener("click", () => input?.click());
     input?.addEventListener("change", () => handleFile(input.files?.[0]));
 
-    // Camera button support
     const camBtn = cameraBtn ? (typeof cameraBtn === "string" ? $(cameraBtn) : cameraBtn) : null;
     if (camBtn) {
       camBtn.addEventListener("click", async () => {
@@ -443,7 +494,6 @@
           const stream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1440 } }
           });
-          // Create camera overlay
           const camOverlay = document.createElement("div");
           camOverlay.className = "camera-overlay";
           camOverlay.innerHTML = `<div class="camera-dialog">
@@ -493,7 +543,7 @@
       });
     }
   }
-  setupPhotoUpload("wf-photo", "wf-photo-preview", "wf-upload-btn", '[data-camera="worker-form"]');
+  setupPhotoUpload("wf-photo", "wf-photo-preview", "wf-upload-btn", '[data-camera="associate-form"]');
   setupPhotoUpload("vf-photo", "vf-photo-preview", "vf-upload-btn", '[data-camera="visitor-form"]');
 
   /* ---- Uppercase conversion helper ---- */
@@ -510,15 +560,15 @@
   function showPreview(type, data) {
     const overlay = document.createElement("div");
     overlay.className = "preview-overlay";
-    const isWorker = type === "worker";
+    const isAssociate = type === "associate";
     const photoUrl = data.photo_url || "";
-    const idCardUrl = isWorker
-      ? `/api/workers/${encodeURIComponent(data.worker_id)}/id-card`
-      : `/api/visitors/${encodeURIComponent(data.visitor_id)}/id-card`;
-    // Auto-download the PDF immediately
+    const id = isAssociate ? data.associate_id : data.visitor_id;
+    const idCardUrl = isAssociate
+      ? `/api/associates/${encodeURIComponent(id)}/id-card`
+      : `/api/visitors/${encodeURIComponent(id)}/id-card`;
     downloadPdf(idCardUrl);
-    const fields = isWorker ? [
-      ["Worker ID", data.worker_id], ["Worker No.", data.worker_no],
+    const fields = isAssociate ? [
+      ["Associate ID", data.associate_id], ["Associate No.", data.associate_no],
       ["Name", data.name], ["Contractor", data.contractor_name],
       ["Joining Date", data.joining_date], ["Contact", data.contact_no],
       ["Emergency Contact", data.emergency_contact], ["Aadhaar", data.aadhaar_masked],
@@ -534,13 +584,14 @@
     const photoHtml = photoUrl
       ? `<img src="${photoUrl}" alt="${data.name}">`
       : "";
-    const dlLabel = isWorker ? "Download ID Card" : "Download Pass";
+    const dlLabel = isAssociate ? "Download ID Card" : "Download Pass";
+    const no = isAssociate ? data.associate_no : data.visitor_no;
     overlay.innerHTML = `<div class="preview-card">
       <div class="preview-header">
         ${photoHtml}
         <div class="preview-header-text">
           <h3>${data.name}</h3>
-          <p>${isWorker ? `Worker ${data.worker_no}` : `Visitor Pass ${data.visitor_no}`} — Registered successfully</p>
+          <p>${isAssociate ? `Associate ${no}` : `Visitor Pass ${no}`} — Registered successfully</p>
         </div>
       </div>
       <div class="preview-body">
@@ -564,21 +615,21 @@
 
   /* ---- Breadcrumb map ---- */
   const breadcrumbs = {
-    dashboard: "ABB Plant 3 · Overview",
-    workers: "ABB Plant 3 · Workforce Records",
-    gate: "ABB Plant 3 · Gate Management",
-    visitors: "ABB Plant 3 · Visitor Management",
-    "gate-history": "ABB Plant 3 · Gate Audit",
-    canteen: "ABB Plant 3 · Canteen",
-    "canteen-history": "ABB Plant 3 · Canteen Reports",
+    dashboard: "Workforce360 · Overview",
+    associates: "Workforce360 · Associate Records",
+    gate: "Workforce360 · Gate Management",
+    visitors: "Workforce360 · Visitor Management",
+    "gate-history": "Workforce360 · Gate Audit",
+    canteen: "Workforce360 · Canteen",
+    "canteen-history": "Workforce360 · Canteen Reports",
   };
 
   /* ---- Page Navigation ---- */
   const pages = $$(".page");
-  let workerPage = 1, visitorPage = 1;
+  let associatePage = 1, visitorPage = 1;
   const listPageSize = 25;
   const loaders = {
-    dashboard: loadDashboard, workers: loadWorkers, visitors: loadVisitors,
+    dashboard: loadDashboard, associates: loadAssociates, visitors: loadVisitors,
     "gate-history": loadGateHistory, "canteen-history": loadCanteenHistory,
     gate: loadGateRecent, canteen: loadCanteenRecent,
   };
@@ -604,7 +655,7 @@
     pages.forEach(p => { p.hidden = p.id !== `page-${name}`; });
     $$(".navitem").forEach(b => b.classList.toggle("active", b.dataset.page === name));
     const bc = $("#header-breadcrumb");
-    if (bc) bc.textContent = breadcrumbs[name] || "ABB Plant 3";
+    if (bc) bc.textContent = breadcrumbs[name] || "Workforce360";
     closeSidebar();
     try { sessionStorage.setItem("wf-page", name); } catch {}
     loaders[name]?.();
@@ -615,13 +666,13 @@
   $("#logout")?.addEventListener("click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } finally { location.href = "/"; }
   });
-  $("#worker-search")?.addEventListener("input", debounce(() => { workerPage = 1; loadWorkers(); }, 250));
+  $("#associate-search")?.addEventListener("input", debounce(() => { associatePage = 1; loadAssociates(); }, 250));
   $("#visitor-search")?.addEventListener("input", debounce(() => { visitorPage = 1; loadVisitors(); }, 250));
   $("#visitor-status")?.addEventListener("change", () => { visitorPage = 1; loadVisitors(); });
-  $("#worker-filter-reset")?.addEventListener("click", () => {
-    $("#worker-search").value = "";
-    workerPage = 1;
-    loadWorkers();
+  $("#associate-filter-reset")?.addEventListener("click", () => {
+    $("#associate-search").value = "";
+    associatePage = 1;
+    loadAssociates();
   });
   $("#visitor-filter-reset")?.addEventListener("click", () => {
     $("#visitor-search").value = "";
@@ -635,8 +686,8 @@
     loadGateHistory();
   });
   $("#canteen-filter-reset")?.addEventListener("click", () => {
-    ["#canteen-date", "#canteen-result-filter", "#canteen-type-filter"]
-      .forEach(selector => { $(selector).value = ""; });
+    ["#canteen-date", "#canteen-result-filter", "#canteen-type-filter", "#canteen-meal-filter"]
+      .forEach(selector => { const el = $(selector); if (el) el.value = ""; });
     loadCanteenHistory();
   });
   $("#gate-date")?.addEventListener("change", loadGateHistory);
@@ -647,6 +698,33 @@
   $("#canteen-date")?.addEventListener("change", loadCanteenHistory);
   $("#canteen-result-filter")?.addEventListener("change", loadCanteenHistory);
   $("#canteen-type-filter")?.addEventListener("change", loadCanteenHistory);
+  $("#canteen-meal-filter")?.addEventListener("change", loadCanteenHistory);
+
+  /* ---- Manual Exit Button ---- */
+  $("#manual-exit-btn")?.addEventListener("click", () => {
+    promptAction(
+      "Manual Exit",
+      "Enter the Associate or Visitor ID for manual exit. Associates: after 22:00 IST. Visitors: after 20:00 IST.",
+      "Person ID (QR code value)",
+      "Process Exit",
+      async (qrCode) => {
+        try {
+          const result = await api("/api/gate/manual-exit", {
+            method: "POST",
+            body: JSON.stringify({ qr_code: qrCode }),
+          });
+          if (result.accepted) {
+            notice(`Manual exit processed for ${result.person?.name || qrCode}.`);
+          } else {
+            notice(`Manual exit rejected: ${result.reason}`, true);
+          }
+          renderGateResult(result);
+          beep(result.accepted);
+          await loadGateRecent();
+        } catch (e) { notice(e.message, true); }
+      }
+    );
+  });
 
   /* ---- Pagination builder ---- */
   function renderPagination(target, page, total, size, change) {
@@ -772,77 +850,73 @@
         makePeopleStatCard("Gate Entries", gate.accepted_entries, "green", gate.transactions.filter(row => row.validation_result === "ACCEPTED" && row.event_type === "ENTRY")),
         makePeopleStatCard("Gate Exits", gate.accepted_exits, "blue", gate.transactions.filter(row => row.validation_result === "ACCEPTED" && row.event_type === "EXIT")),
         makePeopleStatCard("Meal Scans", meals.successful_scans, "orange", meals.transactions.filter(row => row.scan_result === "ACCEPTED")),
-        makePeopleStatCard("Estimated Workers Inside", gate.estimated_workers_inside, "red", gate.workers_inside),
-        makePeopleStatCard("Estimated Visitors Inside", gate.estimated_visitors_inside, "blue", gate.visitors_inside),
+        makePeopleStatCard("Associates Inside", gate.estimated_associates_inside ?? gate.estimated_workers_inside, "red", gate.associates_inside ?? gate.workers_inside ?? []),
+        makePeopleStatCard("Visitors Inside", gate.estimated_visitors_inside, "blue", gate.visitors_inside),
       );
       renderDashboardRecentActivity(gateRecent.items, canteenRecent.items);
     } catch (e) { notice(e.message, true); }
   }
 
-  async function loadWorkers() {
+  async function loadAssociates() {
     try {
-      const q = new URLSearchParams({ page: String(workerPage), page_size: String(listPageSize) });
-      const term = $("#worker-search")?.value.trim();
+      const q = new URLSearchParams({ page: String(associatePage), page_size: String(listPageSize) });
+      const term = $("#associate-search")?.value.trim();
       if (term) q.set("name", term);
-      const data = await api(`/api/workers?${q}`);
-      $("#worker-total").textContent = data.total;
-      $("#worker-active").textContent = data.active;
-      $("#worker-inactive").textContent = data.inactive;
-      renderPagination("#worker-page", workerPage, data.total, listPageSize, (p) => { workerPage = p; loadWorkers(); });
+      const data = await api(`/api/associates?${q}`);
+      $("#associate-total").textContent = data.total;
+      $("#associate-active").textContent = data.active;
+      $("#associate-inactive").textContent = data.inactive;
+      renderPagination("#associate-page", associatePage, data.total, listPageSize, (p) => { associatePage = p; loadAssociates(); });
       if (!data.items.length) {
-        setRows("#worker-rows", []);
+        setRows("#associate-rows", []);
         const empty = document.createElement("tr");
         const td = document.createElement("td"); td.colSpan = 11;
         td.className = "empty-state"; td.style.padding = "40px";
-        td.textContent = "No workers found.";
+        td.textContent = "No associates found.";
         empty.append(td);
-        $("#worker-rows")?.append(empty);
+        $("#associate-rows")?.append(empty);
         return;
       }
-      setRows("#worker-rows", data.items.map(w => {
+      setRows("#associate-rows", data.items.map(a => {
         const tr = document.createElement("tr");
-        // Photo
         const photoTd = document.createElement("td");
         const img = document.createElement("img");
-        img.className = "cell-thumb"; img.src = w.photo_url; img.alt = `${w.name}`;
+        img.className = "cell-thumb"; img.src = a.photo_url; img.alt = `${a.name}`;
         img.loading = "lazy";
         photoTd.append(img); tr.append(photoTd);
-        // Fields
-        cell(tr, w.worker_id, "cell-mono");
-        cell(tr, w.worker_no, "cell-mono");
-        cell(tr, w.name, "cell-strong");
-        cell(tr, w.contractor_name);
-        cell(tr, w.joining_date);
-        cell(tr, w.contact_no);
-        cell(tr, w.emergency_contact);
-        cell(tr, w.aadhaar_masked, "cell-mono");
-        // Status badge
+        cell(tr, a.associate_id, "cell-mono");
+        cell(tr, a.associate_no, "cell-mono");
+        cell(tr, a.name, "cell-strong");
+        cell(tr, a.contractor_name);
+        cell(tr, a.joining_date);
+        cell(tr, a.contact_no);
+        cell(tr, a.emergency_contact);
+        cell(tr, a.aadhaar_masked, "cell-mono");
         const statusTd = document.createElement("td");
-        statusTd.append(makeBadge(w.status, w.status.toLowerCase()));
+        statusTd.append(makeBadge(a.status, a.status.toLowerCase()));
         tr.append(statusTd);
-        // Actions
         const actions = document.createElement("td");
         actions.className = "cell-actions";
-        actions.append(mkLink("ID Card", `/api/workers/${encodeURIComponent(w.worker_id)}/id-card`));
+        actions.append(mkLink("ID Card", `/api/associates/${encodeURIComponent(a.associate_id)}/id-card`));
         actions.append(mkButton(
-          w.status === "Active" ? "Deactivate" : "Activate",
+          a.status === "Active" ? "Deactivate" : "Activate",
           `btn btn-secondary btn-xs`,
           () => {
-            const newStatus = w.status === "Active" ? "Inactive" : "Active";
+            const newStatus = a.status === "Active" ? "Inactive" : "Active";
             const action = async () => {
               try {
-                await api(`/api/workers/${encodeURIComponent(w.worker_id)}/status`, {
+                await api(`/api/associates/${encodeURIComponent(a.associate_id)}/status`, {
                   method: "POST",
                   body: JSON.stringify({ status: newStatus }),
                 });
-                loadWorkers();
-                notice(`Worker ${w.name} ${newStatus === "Active" ? "activated" : "deactivated"}.`);
+                loadAssociates();
+                notice(`Associate ${a.name} ${newStatus === "Active" ? "activated" : "deactivated"}.`);
               } catch (e) { notice(e.message, true); }
             };
             if (newStatus === "Inactive") {
               confirmAction(
-                "Deactivate Worker",
-                `Are you sure you want to deactivate <b>${w.name}</b> (${w.worker_no})? They will not be able to enter the plant.`,
+                "Deactivate Associate",
+                `Are you sure you want to deactivate <b>${a.name}</b> (${a.associate_no})? They will not be able to enter the facility.`,
                 "Deactivate",
                 action
               );
@@ -857,21 +931,21 @@
     } catch (e) { notice(e.message, true); }
   }
 
-  /* ---- Worker Registration ---- */
-  $("#worker-form")?.addEventListener("submit", async (e) => {
+  /* ---- Associate Registration ---- */
+  $("#associate-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
     const submit = $('button[type="submit"]', form);
     btnLoad(submit, true);
     try {
       const fd = uppercaseFormData(new FormData(form));
-      const result = await api("/api/workers", { method: "POST", body: fd });
+      const result = await api("/api/associates", { method: "POST", body: fd });
       form.reset();
       const preview = $("#wf-photo-preview"); if (preview) preview.style.display = "none";
-      $("#worker-register-panel")?.setAttribute("hidden", "");
-      notice(`Worker registered — ID: ${result.worker_id}, Number: ${result.worker_no}`);
-      showPreview("worker", result);
-      loadWorkers();
+      $("#associate-register-panel")?.setAttribute("hidden", "");
+      notice(`Associate registered — ID: ${result.associate_id}, Number: ${result.associate_no}`);
+      showPreview("associate", result);
+      loadAssociates();
     } catch (e) { notice(e.message, true); }
     finally { btnLoad(submit, false); }
   });
@@ -906,8 +980,8 @@
       if (counts) counts.replaceChildren(
         makeStatCard("Entries", report.accepted_entries, "green"),
         makeStatCard("Exits", report.accepted_exits, "blue"),
-        makeStatCard("Estimated Workers Inside", report.estimated_workers_inside, "red"),
-        makeStatCard("Estimated Visitors Inside", report.estimated_visitors_inside, "blue"),
+        makeStatCard("Associates Inside", report.estimated_associates_inside ?? report.estimated_workers_inside, "red"),
+        makeStatCard("Visitors Inside", report.estimated_visitors_inside, "blue"),
       );
     } catch (e) { notice(e.message, true); }
   }
@@ -927,7 +1001,7 @@
       const left = document.createElement("div");
       left.className = "feed-item-left";
       const info = document.createElement("div");
-      const b = document.createElement("b"); b.textContent = t.person_id;
+      const b = document.createElement("b"); b.textContent = t.name || t.person_id;
       const small = document.createElement("small"); small.textContent = fmtTime(t.scan_timestamp);
       info.append(b, small);
       left.append(info);
@@ -959,8 +1033,8 @@
       const isCanteen = row.source === "canteen";
       const accepted = isCanteen ? row.scan_result === "ACCEPTED" : row.validation_result === "ACCEPTED";
       const eventType = isCanteen ? "MEAL" : row.event_type;
-      const personType = row.person_type === "VISITOR" ? "Visitor" : "Worker";
-      const activityType = isCanteen ? "Canteen Scan" : `${personType} ${eventType === "EXIT" ? "Exit" : "Entry"}`;
+      const personType = row.person_type === "VISITOR" ? "Visitor" : "Associate";
+      const activityType = isCanteen ? `Canteen (${row.meal_type || "Meal"})` : `${personType} ${eventType === "EXIT" ? "Exit" : "Entry"}`;
       const iconTd = document.createElement("td");
       const icon = document.createElement("span");
       icon.className = `dashboard-activity-icon ${isCanteen ? "meal" : eventType === "EXIT" ? "exit" : "entry"}`;
@@ -969,7 +1043,7 @@
       iconTd.append(icon); tr.append(iconTd);
       cell(tr, activityType);
       cell(tr, row.name || "—", "cell-strong");
-      cell(tr, row.person_id || row.worker_id || "—", "cell-mono");
+      cell(tr, row.person_id || "—", "cell-mono");
       const status = isCanteen ? (accepted ? "Meal Taken" : "Rejected")
         : (accepted ? (eventType === "EXIT" ? "Exited" : "Entered") : "Rejected");
       const statusClass = accepted ? (isCanteen ? "meal" : eventType === "EXIT" ? "exit" : "entry") : "rejected";
@@ -981,7 +1055,6 @@
   function renderGateTableRows(target, rows) {
     setRows(target, rows.map(t => {
       const tr = document.createElement("tr");
-      // Photo column
       const photoTd = document.createElement("td");
       if (t.photo_url) {
         const img = document.createElement("img");
@@ -989,7 +1062,6 @@
         photoTd.append(img);
       } else { photoTd.textContent = "—"; }
       tr.append(photoTd);
-      // Name column
       cell(tr, t.name || "—", "cell-strong");
       cell(tr, fmt(t.scan_timestamp));
       cell(tr, t.person_id, "cell-mono");
@@ -1000,7 +1072,7 @@
       const resultTd = document.createElement("td");
       resultTd.append(makeBadge(t.validation_result, t.validation_result?.toLowerCase()));
       tr.append(resultTd);
-      cell(tr, t.rejection_reason || "—");
+      cell(tr, t.rejection_reason || (t.remark || "—"));
       return tr;
     }));
   }
@@ -1117,8 +1189,15 @@
     btnLoad(submit, true);
     try {
       const fd = uppercaseFormData(new FormData(form));
+      // Ensure company_name is set from hidden field
+      const companyVal = companyHidden?.value || fd.get("company_name");
+      if (companyVal) fd.set("company_name", companyVal.toUpperCase());
+      // Remove the extra company_name field from select
       const v = await api("/api/visitors", { method: "POST", body: fd });
       form.reset();
+      if (companySelect) companySelect.value = "";
+      if (companyOtherGroup) companyOtherGroup.hidden = true;
+      if (companyHidden) companyHidden.value = "";
       const preview = $("#vf-photo-preview"); if (preview) preview.style.display = "none";
       $("#visitor-register-panel")?.setAttribute("hidden", "");
       notice(`Visitor pass issued: ${v.visitor_no}. Valid through today.`);
@@ -1142,9 +1221,11 @@
       const dateVal = $("#canteen-date")?.value;
       const resultVal = $("#canteen-result-filter")?.value;
       const personType = $("#canteen-type-filter")?.value;
+      const mealType = $("#canteen-meal-filter")?.value;
       if (dateVal) q.set("business_date", dateVal);
       if (resultVal) q.set("result", resultVal);
       if (personType) q.set("person_type", personType);
+      if (mealType) q.set("meal_type", mealType);
       const data = await api(`/api/canteen/transactions?${q}`);
       renderCanteenTableRows("#canteen-history-rows", data.items);
       const day = await api(`/api/canteen/report${dateVal ? `?report_date=${encodeURIComponent(dateVal)}` : ""}`);
@@ -1153,7 +1234,7 @@
         counts.replaceChildren(
           makeStatCard("Successful Meals", day.successful_scans, "green"),
           makeStatCard("Rejected Scans", day.rejected_scans, "red"),
-          makeStatCard("Workers Had Meals", day.unique_workers, "blue"),
+          makeStatCard("Associates Had Meals", day.unique_associates ?? day.unique_workers, "blue"),
           makeStatCard("Visitors Had Meals", day.unique_visitors, "orange"),
         );
       }
@@ -1173,8 +1254,9 @@
       const item = document.createElement("div"); item.className = "feed-item";
       const left = document.createElement("div"); left.className = "feed-item-left";
       const info = document.createElement("div");
-      const b = document.createElement("b"); b.textContent = t.person_id;
-      const small = document.createElement("small"); small.textContent = fmtTime(t.scan_timestamp);
+      const b = document.createElement("b"); b.textContent = t.name || t.person_name || t.person_id;
+      const small = document.createElement("small");
+      small.textContent = `${fmtTime(t.scan_timestamp)}${t.meal_type ? ` · ${t.meal_type}` : ""}`;
       info.append(b, small); left.append(info);
       const badge = makeBadge(
         t.scan_result, t.scan_result === "ACCEPTED" ? "meal" : "rejected"
@@ -1187,7 +1269,6 @@
   function renderCanteenTableRows(target, rows) {
     setRows(target, rows.map(t => {
       const tr = document.createElement("tr");
-      // Photo column
       const photoTd = document.createElement("td");
       if (t.photo_url) {
         const img = document.createElement("img");
@@ -1195,13 +1276,13 @@
         photoTd.append(img);
       } else { photoTd.textContent = "—"; }
       tr.append(photoTd);
-      // Name column
-      cell(tr, t.name || "—", "cell-strong");
+      cell(tr, t.name || t.person_name || "—", "cell-strong");
       cell(tr, fmt(t.scan_timestamp));
       cell(tr, t.person_id, "cell-mono");
       const typeTd = document.createElement("td");
       typeTd.append(makeBadge(t.person_type, t.person_type?.toLowerCase() || "unknown"));
       tr.append(typeTd);
+      cell(tr, t.meal_type || "—");
       cell(tr, t.gate_entry_id ?? "—");
       const resultTd = document.createElement("td");
       resultTd.append(makeBadge(t.scan_result, t.scan_result?.toLowerCase()));
@@ -1235,10 +1316,10 @@
     let html = `<div class="result-badge">`;
     if (result.accepted) {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`;
-      html += `<div><h2>Meal Accepted</h2><span>${result.reason}</span></div>`;
+      html += `<div><h2>${result.meal_type || "Meal"} Accepted</h2><span>${result.reason}</span></div>`;
     } else {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
-      html += `<div><h2>Scan Rejected</h2><span>${result.reason}</span></div>`;
+      html += `<div><h2>Scan Rejected</h2><span>${result.reason}${result.meal_type ? ` (${result.meal_type})` : ""}</span></div>`;
     }
     html += `</div>`;
     if (result.person) {

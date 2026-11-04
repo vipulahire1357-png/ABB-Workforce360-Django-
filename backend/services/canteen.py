@@ -1,15 +1,24 @@
-"""Canteen scan validation — one successful meal per eligible person per business day."""
+"""Canteen scan validation — four meals per day with time-window enforcement."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import time
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.models import Worker, Visitor, GateTransaction, CanteenTransaction
+from backend.models import Associate, Visitor, GateTransaction, CanteenTransaction
 from backend.services.timezone import now_local, site_tz
+
+# Meal schedule in IST (inclusive start and end)
+MEAL_SCHEDULE = [
+    ("Breakfast", time(7, 0), time(9, 0)),
+    ("Lunch",     time(11, 0), time(14, 0)),
+    ("Supper",    time(15, 0), time(18, 0)),
+    ("Dinner",    time(19, 0), time(21, 0)),
+]
 
 
 @dataclass
@@ -19,13 +28,23 @@ class CanteenResult:
     person: dict[str, Any] | None = None
     gate_entry_time: str | None = None
     transaction_id: int | None = None
+    meal_type: str | None = None
 
 
-def _person_worker(w: Worker) -> dict:
+def determine_meal_type(scan_ts) -> str | None:
+    """Return the current meal name based on scan time, or None if outside all windows."""
+    t = scan_ts.time() if hasattr(scan_ts, "time") else scan_ts
+    for name, start, end in MEAL_SCHEDULE:
+        if start <= t <= end:
+            return name
+    return None
+
+
+def _person_associate(a: Associate) -> dict:
     return {
-        "person_type": "WORKER", "person_id": w.worker_id, "name": w.name,
-        "worker_no": w.worker_no, "detail": w.contractor_name,
-        "photo_url": f"/api/workers/{w.worker_id}/photo",
+        "person_type": "ASSOCIATE", "person_id": a.associate_id, "name": a.name,
+        "associate_no": a.associate_no, "detail": a.contractor_name,
+        "photo_url": f"/api/associates/{a.associate_id}/photo",
     }
 
 
@@ -37,13 +56,13 @@ def _person_visitor(v: Visitor) -> dict:
     }
 
 
-def _record(db, person_id, person_type, business_date, scan_ts, gate_entry_id,
-            operator_id, result, reason):
+def _record(db, person_id, person_type, person_name, business_date, scan_ts,
+            gate_entry_id, operator_id, result, reason, meal_type=None):
     txn = CanteenTransaction(
-        worker_id=person_id, person_type=person_type, business_date=business_date,
-        scan_timestamp=scan_ts, gate_entry_id=gate_entry_id,
-        operator_id=operator_id, scan_result=result,
-        rejection_reason=reason,
+        person_id=person_id, person_type=person_type, person_name=person_name,
+        business_date=business_date, scan_timestamp=scan_ts,
+        gate_entry_id=gate_entry_id, operator_id=operator_id,
+        scan_result=result, rejection_reason=reason, meal_type=meal_type,
     )
     db.add(txn)
     db.flush()
@@ -51,7 +70,7 @@ def _record(db, person_id, person_type, business_date, scan_ts, gate_entry_id,
 
 
 def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenResult:
-    """Process a canteen scan for an active worker or visitor with today's gate entry."""
+    """Process a canteen scan with 4-meal-per-day enforcement."""
     qr_code = qr_code.strip().upper()
     if not qr_code:
         return CanteenResult(False, "INVALID_ID")
@@ -59,24 +78,28 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
     scan_ts = now_local()
     business_date = scan_ts.date()
 
-    # Resolve worker first, then visitor. IDs are case-insensitive to accommodate scanner case settings.
-    worker = db.scalar(select(Worker).where(Worker.worker_id == qr_code))
-    if worker:
-        person_id, person_type = worker.worker_id, "WORKER"
-        person = _person_worker(worker)
-        eligible = worker.status == "Active"
-        if not eligible:
-            _record(db, person_id, person_type, business_date, scan_ts, None, operator_id,
-                    "REJECTED", "WORKER_NOT_ELIGIBLE")
-            return CanteenResult(False, "WORKER_NOT_ELIGIBLE", person)
+    # Determine current meal type
+    meal_type = determine_meal_type(scan_ts)
+    if meal_type is None:
+        return CanteenResult(False, "OUTSIDE_MEAL_HOURS")
+
+    # Resolve person: associate first, then visitor
+    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    if associate:
+        person_id, person_type, person_name = associate.associate_id, "ASSOCIATE", associate.name
+        person = _person_associate(associate)
+        if associate.status != "Active":
+            _record(db, person_id, person_type, person_name, business_date, scan_ts,
+                    None, operator_id, "REJECTED", "ASSOCIATE_NOT_ELIGIBLE", meal_type)
+            return CanteenResult(False, "ASSOCIATE_NOT_ELIGIBLE", person, meal_type=meal_type)
     else:
         visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == qr_code))
         if not visitor:
-            _record(db, qr_code, "UNKNOWN", business_date, scan_ts, None, operator_id,
-                    "REJECTED", "PERSON_NOT_FOUND")
-            return CanteenResult(False, "PERSON_NOT_FOUND")
+            _record(db, qr_code, "UNKNOWN", None, business_date, scan_ts,
+                    None, operator_id, "REJECTED", "PERSON_NOT_FOUND", meal_type)
+            return CanteenResult(False, "PERSON_NOT_FOUND", meal_type=meal_type)
 
-        person_id, person_type = visitor.visitor_id, "VISITOR"
+        person_id, person_type, person_name = visitor.visitor_id, "VISITOR", visitor.name
         person = _person_visitor(visitor)
         exp = visitor.expiration_timestamp
         if exp.tzinfo is None:
@@ -84,11 +107,11 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
         if visitor.status != "Active" or scan_ts > exp:
             if scan_ts > exp:
                 visitor.status = "Inactive"
-            _record(db, person_id, person_type, business_date, scan_ts, None, operator_id,
-                    "REJECTED", "VISITOR_NOT_ELIGIBLE")
-            return CanteenResult(False, "VISITOR_NOT_ELIGIBLE", person)
+            _record(db, person_id, person_type, person_name, business_date, scan_ts,
+                    None, operator_id, "REJECTED", "VISITOR_NOT_ELIGIBLE", meal_type)
+            return CanteenResult(False, "VISITOR_NOT_ELIGIBLE", person, meal_type=meal_type)
 
-    # Check for qualifying gate ENTRY today (ACCEPTED entries only)
+    # Check for qualifying gate ENTRY today
     gate_entry = db.scalar(
         select(GateTransaction).where(
             GateTransaction.person_id == person_id,
@@ -98,27 +121,27 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
         ).order_by(GateTransaction.scan_timestamp.asc()).limit(1)
     )
     if not gate_entry:
-        _record(db, person_id, person_type, business_date, scan_ts, None, operator_id,
-                "REJECTED", "NO_GATE_ENTRY")
-        return CanteenResult(False, "NO_GATE_ENTRY", person)
+        _record(db, person_id, person_type, person_name, business_date, scan_ts,
+                None, operator_id, "REJECTED", "NO_GATE_ENTRY", meal_type)
+        return CanteenResult(False, "NO_GATE_ENTRY", person, meal_type=meal_type)
 
-    # Check for existing successful canteen scan today
+    # Check for existing successful scan for THIS meal today
     existing = db.scalar(
         select(CanteenTransaction).where(
-            CanteenTransaction.worker_id == person_id,
+            CanteenTransaction.person_id == person_id,
             CanteenTransaction.business_date == business_date,
             CanteenTransaction.scan_result == "ACCEPTED",
+            CanteenTransaction.meal_type == meal_type,
         )
     )
     if existing:
-        _record(db, person_id, person_type, business_date, scan_ts, gate_entry.id,
-                operator_id, "REJECTED", "ALREADY_SCANNED")
-        return CanteenResult(False, "ALREADY_SCANNED", person,
-                             gate_entry.scan_timestamp.isoformat())
+        _record(db, person_id, person_type, person_name, business_date, scan_ts,
+                gate_entry.id, operator_id, "REJECTED", "MEAL_ALREADY_CONSUMED", meal_type)
+        return CanteenResult(False, "MEAL_ALREADY_CONSUMED", person,
+                             gate_entry.scan_timestamp.isoformat(), meal_type=meal_type)
 
     # Accept
-    txn = _record(db, person_id, person_type, business_date, scan_ts, gate_entry.id,
-                  operator_id, "ACCEPTED", None)
+    txn = _record(db, person_id, person_type, person_name, business_date, scan_ts,
+                  gate_entry.id, operator_id, "ACCEPTED", None, meal_type)
     return CanteenResult(True, "CANTEEN_SCAN_ACCEPTED", person,
-                         gate_entry.scan_timestamp.isoformat(), txn.id)
-
+                         gate_entry.scan_timestamp.isoformat(), txn.id, meal_type)
