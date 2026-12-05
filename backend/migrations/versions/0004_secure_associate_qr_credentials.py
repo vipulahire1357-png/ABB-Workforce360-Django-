@@ -30,9 +30,21 @@ def upgrade():
     bind = op.get_bind()
     if "workers" in _tables(bind):
         _add_column(bind, "workers", "qr_token_hash", sa.Column("qr_token_hash", sa.String(64), nullable=True))
-        _add_column(bind, "workers", "qr_token_encrypted", sa.Column("qr_token_encrypted", sa.String(512), nullable=True))
-        _add_column(bind, "workers", "qr_credential_version", sa.Column("qr_credential_version", sa.Integer(), nullable=False, server_default="1"))
-        _add_column(bind, "workers", "qr_credential_status", sa.Column("qr_credential_status", sa.String(10), nullable=False, server_default="LEGACY"))
+        _add_column(
+            bind, "workers", "qr_token_encrypted", sa.Column("qr_token_encrypted", sa.String(512), nullable=True)
+        )
+        _add_column(
+            bind,
+            "workers",
+            "qr_credential_version",
+            sa.Column("qr_credential_version", sa.Integer(), nullable=False, server_default="1"),
+        )
+        _add_column(
+            bind,
+            "workers",
+            "qr_credential_status",
+            sa.Column("qr_credential_status", sa.String(10), nullable=False, server_default="LEGACY"),
+        )
         worker_columns = _columns(bind, "workers")
         indexes = {item["name"] for item in sa.inspect(bind).get_indexes("workers")}
         if "qr_token_hash" in worker_columns and "uq_workers_qr_token_hash" not in indexes:
@@ -55,7 +67,9 @@ def upgrade():
             sa.Column("credential_version", sa.Integer(), nullable=False),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         )
-        op.create_index("ix_associate_qr_events_associate_created", "associate_qr_credential_events", ["associate_id", "created_at"])
+        op.create_index(
+            "ix_associate_qr_events_associate_created", "associate_qr_credential_events", ["associate_id", "created_at"]
+        )
 
 
 def downgrade():

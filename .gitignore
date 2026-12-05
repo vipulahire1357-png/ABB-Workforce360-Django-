@@ -4,13 +4,7 @@ venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
-.pytest_cache/
-.pytest-work/
-.pytest-backup/
-.pytest-gate-final/
-.pytest-gate-e2e/
-.pytest-sec-*/
-.pytest-security-*/
+.pytest*/
 .mypy_cache/
 .ruff_cache/
 .tox/
@@ -18,6 +12,13 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+build/
+dist/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp
 
 # Local secrets and runtime data
 .env
@@ -28,6 +29,9 @@ data/
 uploads/
 staticfiles/
 tmp/
+.idea/workspace.xml
+.vscode/*.log
+.vscode/*.tmp
 
 # Local presentation build output
 .codex-presentation-build/

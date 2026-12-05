@@ -141,14 +141,15 @@ class GateTransaction(Base):
 class CanteenTransaction(Base):
     __tablename__ = "canteen_transactions"
     __table_args__ = (
-        Index("ix_canteen_worker_date", "worker_id", "business_date"),
+        Index("ix_canteen_person_date", "person_id", "business_date"),
         Index("ix_canteen_business_date", "business_date"),
         Index("ix_canteen_business_scan_id", "business_date", "scan_timestamp", "id"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Legacy column name retained for existing SQLite databases; stores either an associate or visitor ID.
-    person_id: Mapped[str] = mapped_column("worker_id", String(40), nullable=False, index=True)
-    person_type: Mapped[str] = mapped_column(String(10), nullable=False, default="ASSOCIATE")
+    person_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    person_type: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="ASSOCIATE", server_default="ASSOCIATE"
+    )
     business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     scan_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     gate_entry_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("gate_transactions.id"), nullable=True)

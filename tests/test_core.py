@@ -295,13 +295,16 @@ def test_canteen_schema_migration_preserves_associate_transactions():
         dbmod.init_db()
 
         with legacy_engine.connect() as conn:
-            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(canteen_transactions)")}
+            columns = {row[1]: row for row in conn.exec_driver_sql("PRAGMA table_info(canteen_transactions)")}
+            assert "person_id" in columns
+            assert "worker_id" not in columns
+            assert columns["person_type"][4] == "'ASSOCIATE'"
             assert "person_type" in columns
             assert "meal_type" in columns
             assert "person_name" in columns
-            row = conn.exec_driver_sql("SELECT worker_id, person_type FROM canteen_transactions WHERE id = 1").one()
+            row = conn.exec_driver_sql("SELECT person_id, person_type FROM canteen_transactions WHERE id = 1").one()
             visitor_row = conn.exec_driver_sql(
-                "SELECT worker_id, person_type FROM canteen_transactions WHERE id = 2"
+                "SELECT person_id, person_type FROM canteen_transactions WHERE id = 2"
             ).one()
         # WORKER records should be migrated to ASSOCIATE
         assert row == ("WFQ-LEGACY", "ASSOCIATE")
@@ -309,6 +312,114 @@ def test_canteen_schema_migration_preserves_associate_transactions():
     finally:
         legacy_engine.dispose()
         dbmod.engine = old_engine
+
+
+def test_canteen_person_id_migration_upgrade_and_downgrade_preserve_rows():
+    from alembic import command
+    from sqlalchemy import create_engine, inspect, text
+    from backend.migrations.cli import alembic_config
+    from backend.models import CanteenTransaction
+
+    assert "person_id" in CanteenTransaction.__table__.c
+    assert "worker_id" not in CanteenTransaction.__table__.c
+    assert CanteenTransaction.__table__.c.person_type.default.arg == "ASSOCIATE"
+    assert CanteenTransaction.__table__.c.person_type.server_default.arg == "ASSOCIATE"
+
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as conn:
+            command.upgrade(alembic_config(conn), "0004_secure_associate_qr_credentials")
+            conn.execute(
+                text(
+                    "INSERT INTO canteen_transactions "
+                    "(id, worker_id, person_type, business_date, scan_timestamp, scan_result) VALUES "
+                    "(1, 'ASSOCIATE-1', 'ASSOCIATE', '2026-01-01', '2026-01-01 08:00:00', 'ACCEPTED'), "
+                    "(2, 'VISITOR-1', 'VISITOR', '2026-01-01', '2026-01-01 08:01:00', 'ACCEPTED'), "
+                    "(3, 'LEGACY-WORKER-1', 'WORKER', '2026-01-01', '2026-01-01 08:02:00', 'REJECTED')"
+                )
+            )
+
+        with engine.begin() as conn:
+            command.upgrade(alembic_config(conn), "head")
+        with engine.begin() as conn:
+            columns = {column["name"]: column for column in inspect(conn).get_columns("canteen_transactions")}
+            indexes = {index["name"] for index in inspect(conn).get_indexes("canteen_transactions")}
+            assert "person_id" in columns and "worker_id" not in columns
+            assert columns["person_type"]["default"] == "'ASSOCIATE'"
+            assert "ix_canteen_person_date" in indexes
+            assert "ix_canteen_transactions_person_id" in indexes
+            assert "ix_canteen_worker_date" not in indexes
+            rows = conn.execute(text("SELECT id, person_id, person_type FROM canteen_transactions ORDER BY id")).all()
+            assert rows == [
+                (1, "ASSOCIATE-1", "ASSOCIATE"),
+                (2, "VISITOR-1", "VISITOR"),
+                (3, "LEGACY-WORKER-1", "WORKER"),
+            ]
+            conn.execute(
+                text(
+                    "INSERT INTO canteen_transactions "
+                    "(person_id, business_date, scan_timestamp, scan_result) "
+                    "VALUES ('NEW-DEFAULT', '2026-01-01', '2026-01-01 08:03:00', 'ACCEPTED')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO canteen_transactions "
+                    "(person_id, person_type, business_date, scan_timestamp, scan_result) VALUES "
+                    "('NEW-VISITOR', 'VISITOR', '2026-01-01', '2026-01-01 08:04:00', 'ACCEPTED'), "
+                    "('NEW-ASSOCIATE', 'ASSOCIATE', '2026-01-01', '2026-01-01 08:05:00', 'ACCEPTED')"
+                )
+            )
+            assert (
+                conn.execute(
+                    text("SELECT person_type FROM canteen_transactions WHERE person_id='NEW-DEFAULT'")
+                ).scalar_one()
+                == "ASSOCIATE"
+            )
+            assert (
+                conn.execute(
+                    text("SELECT person_type FROM canteen_transactions WHERE person_id='NEW-VISITOR'")
+                ).scalar_one()
+                == "VISITOR"
+            )
+            assert (
+                conn.execute(
+                    text("SELECT person_type FROM canteen_transactions WHERE person_id='NEW-ASSOCIATE'")
+                ).scalar_one()
+                == "ASSOCIATE"
+            )
+            assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+
+        with engine.begin() as conn:
+            command.downgrade(alembic_config(conn), "0004_secure_associate_qr_credentials")
+        with engine.connect() as conn:
+            columns = {column["name"]: column for column in inspect(conn).get_columns("canteen_transactions")}
+            indexes = {index["name"] for index in inspect(conn).get_indexes("canteen_transactions")}
+            assert "worker_id" in columns and "person_id" not in columns
+            assert columns["person_type"]["default"] == "'WORKER'"
+            assert "ix_canteen_worker_date" in indexes
+            assert "ix_canteen_transactions_worker_id" in indexes
+            rows = conn.execute(text("SELECT id, worker_id, person_type FROM canteen_transactions ORDER BY id")).all()
+            assert rows == [
+                (1, "ASSOCIATE-1", "ASSOCIATE"),
+                (2, "VISITOR-1", "VISITOR"),
+                (3, "LEGACY-WORKER-1", "WORKER"),
+                (4, "NEW-DEFAULT", "ASSOCIATE"),
+                (5, "NEW-VISITOR", "VISITOR"),
+                (6, "NEW-ASSOCIATE", "ASSOCIATE"),
+            ]
+            assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+
+        with engine.begin() as conn:
+            command.upgrade(alembic_config(conn), "head")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT COUNT(*) FROM canteen_transactions")).scalar_one() == 6
+            assert (
+                conn.execute(text("SELECT person_id FROM canteen_transactions WHERE id=1")).scalar_one()
+                == "ASSOCIATE-1"
+            )
+    finally:
+        engine.dispose()
 
 
 def test_listing_index_migration_upgrades_and_downgrades_without_data_loss():
@@ -327,11 +438,18 @@ def test_listing_index_migration_upgrades_and_downgrades_without_data_loss():
                 index["name"] for index in inspect(conn).get_indexes("gate_transactions")
             }
             worker_columns = {column["name"] for column in inspect(conn).get_columns("workers")}
-            assert {"qr_token_hash", "qr_token_encrypted", "qr_credential_version", "qr_credential_status"} <= worker_columns
+            assert {
+                "qr_token_hash",
+                "qr_token_encrypted",
+                "qr_credential_version",
+                "qr_credential_status",
+            } <= worker_columns
             assert "uq_workers_qr_token_hash" in {index["name"] for index in inspect(conn).get_indexes("workers")}
             assert "associate_qr_credential_events" in inspect(conn).get_table_names()
             assert "ix_workers_aadhaar_last4" in {index["name"] for index in inspect(conn).get_indexes("workers")}
-            assert "ix_visitors_status_aadhaar_last4" in {index["name"] for index in inspect(conn).get_indexes("visitors")}
+            assert "ix_visitors_status_aadhaar_last4" in {
+                index["name"] for index in inspect(conn).get_indexes("visitors")
+            }
             assert conn.exec_driver_sql("SELECT COUNT(*) FROM gate_transactions").scalar_one() == 0
 
         with engine.begin() as conn:

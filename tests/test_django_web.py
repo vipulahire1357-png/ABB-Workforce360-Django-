@@ -517,6 +517,45 @@ class DjangoWebAdapterTests(SimpleTestCase):
         canteen = self.client.get("/api/canteen/transactions?page=1&page_size=1")
         self.assertEqual(canteen.json()["items"][0]["person_id"], "WFQ-C2")
 
+    def test_canteen_uses_person_id_column_default_and_report_filters(self):
+        from sqlalchemy import inspect, text
+        from backend.models import CanteenTransaction as CanteenModel
+
+        model_columns = set(CanteenModel.__table__.columns.keys())
+        self.assertIn("person_id", model_columns)
+        self.assertNotIn("worker_id", model_columns)
+        database_columns = {column["name"]: column for column in inspect(dbmod.engine).get_columns("canteen_transactions")}
+        self.assertIn("person_id", database_columns)
+        self.assertNotIn("worker_id", database_columns)
+        self.assertEqual(database_columns["person_type"]["default"], "'ASSOCIATE'")
+
+        now = now_local()
+        with dbmod.SessionLocal() as db:
+            db.execute(text(
+                "INSERT INTO canteen_transactions "
+                "(person_id, business_date, scan_timestamp, scan_result) "
+                "VALUES ('DB-DEFAULT', :business_date, :scan_timestamp, 'ACCEPTED')"
+            ), {"business_date": now.date(), "scan_timestamp": now})
+            db.add_all([
+                CanteenModel(person_id="DB-VISITOR", person_type="VISITOR", business_date=now.date(),
+                    scan_timestamp=now, scan_result="ACCEPTED"),
+                CanteenModel(person_id="DB-ASSOCIATE", person_type="ASSOCIATE", business_date=now.date(),
+                    scan_timestamp=now, scan_result="ACCEPTED"),
+            ])
+            db.commit()
+            self.assertEqual(db.query(CanteenModel).filter_by(person_id="DB-DEFAULT").one().person_type, "ASSOCIATE")
+
+        self.login("canteen-user", "canteen-password-long")
+        filtered = self.client.get("/api/canteen/transactions?person_id=DB-DEFAULT")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual([row["person_id"] for row in filtered.json()["items"]], ["DB-DEFAULT"])
+        report = self.client.get(f"/api/canteen/report?report_date={now.date().isoformat()}")
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual({row["person_id"] for row in report.json()["transactions"]},
+                         {"DB-DEFAULT", "DB-VISITOR", "DB-ASSOCIATE"})
+        self.assertEqual(report.json()["unique_associates"], 2)
+        self.assertEqual(report.json()["unique_visitors"], 1)
+
     def test_development_server_is_loopback_only_and_accepts_an_alternate_port(self):
         from django.core.management.base import CommandError
         from webapp.management.commands.runserver import local_addrport
