@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import Visitor, Sequence
 from backend.services.identity import new_visitor_id, encrypt_aadhaar
+from backend.services.aadhaar import has_duplicate_aadhaar
 from backend.services.timezone import site_tz, now_local
 
 
@@ -20,7 +21,10 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
     now = now_local()
     expiration = now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # Check for duplicate Aadhaar among active visitors
+    normalized_aadhaar = aadhaar_no.strip().replace(" ", "")
+    if has_duplicate_aadhaar(db, Visitor, normalized_aadhaar, active_only=True):
+        raise ValueError("Aadhaar number already registered for an active visitor.")
+
     # Check duplicate contact
     existing_contact = db.scalar(
         select(Visitor).where(Visitor.contact_no == contact_no, Visitor.status == "Active")
@@ -40,7 +44,7 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
     ).scalar_one()
 
     visitor_no = f"WF-V-{seq}"
-    visitor_id = new_visitor_id(visitor_no, aadhaar_no)
+    visitor_id = new_visitor_id(visitor_no, normalized_aadhaar)
 
     visitor = Visitor(
         visitor_no=visitor_no,
@@ -51,8 +55,8 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
         host=host,
         purpose=purpose,
         contact_no=contact_no,
-        aadhaar_encrypted=encrypt_aadhaar(aadhaar_no),
-        aadhaar_last4=aadhaar_no[-4:],
+        aadhaar_encrypted=encrypt_aadhaar(normalized_aadhaar),
+        aadhaar_last4=normalized_aadhaar[-4:],
         photo_path=photo_path,
         registration_timestamp=now,
         expiration_timestamp=expiration,

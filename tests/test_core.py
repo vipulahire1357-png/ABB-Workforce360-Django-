@@ -323,6 +323,15 @@ def test_listing_index_migration_upgrades_and_downgrades_without_data_loss():
             assert "ix_gate_event_scan_id" in {
                 index["name"] for index in inspect(conn).get_indexes("gate_transactions")
             }
+            assert "ix_gate_presence_person_scan" in {
+                index["name"] for index in inspect(conn).get_indexes("gate_transactions")
+            }
+            worker_columns = {column["name"] for column in inspect(conn).get_columns("workers")}
+            assert {"qr_token_hash", "qr_token_encrypted", "qr_credential_version", "qr_credential_status"} <= worker_columns
+            assert "uq_workers_qr_token_hash" in {index["name"] for index in inspect(conn).get_indexes("workers")}
+            assert "associate_qr_credential_events" in inspect(conn).get_table_names()
+            assert "ix_workers_aadhaar_last4" in {index["name"] for index in inspect(conn).get_indexes("workers")}
+            assert "ix_visitors_status_aadhaar_last4" in {index["name"] for index in inspect(conn).get_indexes("visitors")}
             assert conn.exec_driver_sql("SELECT COUNT(*) FROM gate_transactions").scalar_one() == 0
 
         with engine.begin() as conn:
@@ -331,11 +340,20 @@ def test_listing_index_migration_upgrades_and_downgrades_without_data_loss():
             assert "ix_gate_event_scan_id" not in {
                 index["name"] for index in inspect(conn).get_indexes("gate_transactions")
             }
+            assert "ix_gate_presence_person_scan" not in {
+                index["name"] for index in inspect(conn).get_indexes("gate_transactions")
+            }
+            worker_columns = {column["name"] for column in inspect(conn).get_columns("workers")}
+            assert "qr_token_hash" not in worker_columns
+            assert "associate_qr_credential_events" not in inspect(conn).get_table_names()
 
         with engine.begin() as conn:
             command.upgrade(alembic_config(conn), "head")
         with engine.connect() as conn:
             assert "ix_gate_event_scan_id" in {
+                index["name"] for index in inspect(conn).get_indexes("gate_transactions")
+            }
+            assert "ix_gate_presence_person_scan" in {
                 index["name"] for index in inspect(conn).get_indexes("gate_transactions")
             }
     finally:

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import Associate, Visitor, GateTransaction, CanteenTransaction
+from backend.services.identity import resolve_associate_qr
 from backend.services.timezone import now_local, site_tz
 
 # Meal schedule in IST (inclusive start and end)
@@ -84,7 +85,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
         return CanteenResult(False, "OUTSIDE_MEAL_HOURS")
 
     # Resolve person: associate first, then visitor
-    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    associate = resolve_associate_qr(db, qr_code)
     if associate:
         person_id, person_type, person_name = associate.associate_id, "ASSOCIATE", associate.name
         person = _person_associate(associate)

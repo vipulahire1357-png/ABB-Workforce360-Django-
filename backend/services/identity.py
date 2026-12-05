@@ -1,6 +1,11 @@
-import hashlib, hmac, json, re
-from cryptography.fernet import Fernet
+import hashlib, hmac, json, re, secrets
+import logging
+from cryptography.fernet import Fernet, InvalidToken
 from backend.config import settings
+from backend.models import Associate
+from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
 
 def new_associate_id(associate_no: str, aadhaar: str) -> str:
     """Generate a unique, stable Associate ID using HMAC-SHA256.
@@ -27,3 +32,78 @@ def encrypt_aadhaar(value: str) -> str:
     if not settings.aadhaar_encryption_key:
         raise RuntimeError("Aadhaar encryption key is not configured")
     return Fernet(settings.aadhaar_encryption_key.encode()).encrypt(value.encode()).decode()
+
+
+def decrypt_aadhaar(value: str | None) -> str:
+    """Decrypt with the primary or explicitly retained previous rotation keys."""
+    if not value:
+        raise InvalidToken
+    for key in settings.aadhaar_decryption_keys:
+        try:
+            return Fernet(key.encode()).decrypt(value.encode()).decode()
+        except (InvalidToken, ValueError, UnicodeDecodeError):
+            continue
+    raise InvalidToken
+
+
+def issue_associate_qr_token(version: int = 1) -> tuple[str, str, str]:
+    """Create a versioned opaque QR token, with only hash/ciphertext persisted."""
+    key = settings.effective_qr_encryption_key
+    if not key:
+        raise RuntimeError("WIR_QR_ENCRYPTION_KEY is not configured")
+    token = f"WFQR{version}-{secrets.token_hex(32).upper()}"
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    encrypted = Fernet(key.encode()).encrypt(token.encode("ascii")).decode("ascii")
+    return token, token_hash, encrypted
+
+
+def decrypt_associate_qr_token(encrypted: str | None) -> str | None:
+    key = settings.effective_qr_encryption_key
+    if not encrypted or not key:
+        return None
+    try:
+        token = Fernet(key.encode()).decrypt(encrypted.encode()).decode("ascii")
+        if not re.fullmatch(r"WFQR[1-9][0-9]*-[A-F0-9]{64}", token):
+            return None
+        return token
+    except Exception as exc:
+        # Key rotation does not weaken scanner validation; an administrator can
+        # regenerate a credential if an existing card needs to be reprinted.
+        logger.error("Associate QR credential decryption failed (%s)", type(exc).__name__)
+        return None
+
+
+def resolve_associate_qr(db, qr_code: str) -> Associate | None:
+    """Resolve secure credentials, retaining legacy printed cards until reissued."""
+    normalized = qr_code.strip().upper()
+    version_match = re.match(r"^WFQR([1-9][0-9]*)-", normalized)
+    if version_match:
+        try:
+            token_hash = hashlib.sha256(normalized.encode("ascii")).hexdigest()
+        except UnicodeEncodeError:
+            return None
+        return db.scalar(select(Associate).where(
+            Associate.qr_token_hash == token_hash,
+            Associate.qr_credential_status == "ACTIVE",
+            Associate.qr_credential_version == int(version_match.group(1)),
+        ))
+    # Existing printed cards remain valid only for records not yet issued a new
+    # credential. Rotation/revocation moves the status away from LEGACY.
+    return db.scalar(select(Associate).where(
+        Associate.associate_id == normalized,
+        Associate.qr_credential_status == "LEGACY",
+    ))
+
+
+def safe_scanned_qr_reference(qr_code: str, *, associate_id: str | None = None) -> str:
+    """Avoid persisting versioned bearer tokens in transaction history."""
+    normalized = qr_code.strip().upper()
+    if re.match(r"^WFQR[1-9][0-9]*-", normalized):
+        if associate_id:
+            return associate_id
+        try:
+            digest = hashlib.sha256(normalized.encode("ascii")).hexdigest()
+        except UnicodeEncodeError:
+            digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        return f"TOKEN-SHA256:{digest}"
+    return normalized

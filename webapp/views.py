@@ -16,13 +16,15 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 
 from backend import db as legacy_db
 from backend.config import settings as app_settings
-from backend.models import Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence
+from backend.models import Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, AssociateQrCredentialEvent
 from webapp.forms import AssociateRegistrationForm, VisitorRegistrationForm, AssociateStatusForm
-from backend.services.identity import new_associate_id, encrypt_aadhaar
+from backend.services.identity import (new_associate_id, encrypt_aadhaar, issue_associate_qr_token,
+                                       decrypt_associate_qr_token)
+from backend.services.aadhaar import has_duplicate_aadhaar, AadhaarVerificationError
 from backend.services.photos import MAX_BYTES, validate_photo
 from backend.services import gate as gate_service, canteen as canteen_service
 from backend.services.visitors import register_visitor, expire_stale_visitors, serialize_visitor
@@ -144,6 +146,24 @@ def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
     return person_map
 
 
+def _latest_accepted_gate_events():
+    """Return one SQL-ranked event per person, using gate-history status rules."""
+    return select(
+        GateTransaction.id.label("transaction_id"),
+        GateTransaction.person_type.label("person_type"),
+        GateTransaction.person_id.label("person_id"),
+        GateTransaction.event_type.label("event_type"),
+        func.row_number().over(
+            partition_by=(GateTransaction.person_type, GateTransaction.person_id),
+            order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
+        ).label("position"),
+    ).where(
+        GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
+        GateTransaction.validation_result == "ACCEPTED",
+        GateTransaction.event_type.in_(("ENTRY", "EXIT")),
+    ).subquery()
+
+
 def valid_photo(upload, required=False):
     if not upload:
         if required:
@@ -263,29 +283,16 @@ def associates(request):
                 return api_error("Aadhaar encryption is not configured", 503)
             if not app_settings.effective_associate_secret:
                 return api_error("Associate ID generation is not configured", 503)
+            if not app_settings.effective_qr_encryption_key:
+                return api_error("Associate QR credential encryption is not configured", 503)
             saved = None
             try:
                 db.rollback()
                 db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
 
-                # Duplicate Aadhaar check
                 normalized_aadhaar = values.aadhaar_no.strip().replace(" ", "")
-                existing_aadhaar = db.scalar(
-                    select(Associate).where(Associate.aadhaar_last4 == normalized_aadhaar[-4:])
-                )
-                if existing_aadhaar:
-                    # Decrypt and compare full Aadhaar
-                    try:
-                        from cryptography.fernet import Fernet, InvalidToken
-                        if not existing_aadhaar.aadhaar_encrypted:
-                            raise InvalidToken("Stored Aadhaar value is missing")
-                        fernet = Fernet(app_settings.aadhaar_encryption_key.encode())
-                        stored_aadhaar = fernet.decrypt(existing_aadhaar.aadhaar_encrypted.encode()).decode()
-                    except (InvalidToken, ValueError, AttributeError) as exc:
-                        logger.error("Aadhaar duplicate check failed (%s)", type(exc).__name__)
-                        return api_error("Aadhaar uniqueness could not be verified for an existing record. Contact an administrator.", 503)
-                    if stored_aadhaar == normalized_aadhaar:
-                        return api_error("Aadhaar number already registered.", 409)
+                if has_duplicate_aadhaar(db, Associate, normalized_aadhaar):
+                    return api_error("Aadhaar number already registered.", 409)
 
                 # Duplicate contact check
                 existing_contact = db.scalar(
@@ -297,17 +304,28 @@ def associates(request):
                 db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="associate_no", value=0))
                 number = db.execute(update(Sequence).where(Sequence.name == "associate_no").values(value=Sequence.value + 1).returning(Sequence.value)).scalar_one()
                 associate_no = f"WF-A-{number}"
-                associate_id = new_associate_id(associate_no, values.aadhaar_no)
+                associate_id = new_associate_id(associate_no, normalized_aadhaar)
+                _qr_token, qr_token_hash, qr_token_encrypted = issue_associate_qr_token()
                 app_settings.upload_dir.mkdir(parents=True, exist_ok=True)
                 saved = app_settings.upload_dir / f"{associate_id}.jpg"
                 saved.write_bytes(photo)
                 associate = Associate(associate_no=associate_no, associate_id=associate_id, name=values.name,
                     contractor_name=values.contractor_name, joining_date=values.joining_date,
                     contact_no=values.contact_no, emergency_contact=values.emergency_contact,
-                    aadhaar_encrypted=encrypt_aadhaar(values.aadhaar_no), aadhaar_last4=values.aadhaar_no[-4:],
-                    photo_path=saved.name, status="Active")
-                db.add(associate); db.flush(); db.commit()
+                    aadhaar_encrypted=encrypt_aadhaar(normalized_aadhaar), aadhaar_last4=normalized_aadhaar[-4:],
+                    photo_path=saved.name, status="Active", qr_token_hash=qr_token_hash,
+                    qr_token_encrypted=qr_token_encrypted, qr_credential_version=1,
+                    qr_credential_status="ACTIVE")
+                db.add(associate); db.flush()
+                db.add(AssociateQrCredentialEvent(associate_id=associate.id, operator_id=request.operator["id"],
+                                                   action="GENERATED", credential_version=1))
+                db.commit()
                 return JsonResponse(serialize_associate(associate), status=201)
+            except AadhaarVerificationError:
+                db.rollback()
+                if saved:
+                    saved.unlink(missing_ok=True)
+                return api_error("Aadhaar uniqueness could not be verified. Contact an administrator.", 503)
             except Exception as exc:
                 db.rollback()
                 if saved:
@@ -442,14 +460,69 @@ def associate_card(request, associate_id):
         associate = find_associate(db, associate_id)
         if not associate:
             return api_error("Associate not found", 404)
+        if associate.qr_credential_status == "ACTIVE":
+            qr_value = decrypt_associate_qr_token(associate.qr_token_encrypted)
+            if not qr_value:
+                return api_error("QR credential cannot be decrypted. Regenerate it before printing a card.", 503)
+        elif associate.qr_credential_status == "LEGACY":
+            qr_value = associate.associate_id
+        else:
+            return api_error("QR credential is revoked. Regenerate it before printing a card.", 409)
         try:
-            pdf = card_pdf(associate)
+            pdf = card_pdf(associate, qr_value=qr_value)
         except CardAssetError:
             return api_error("ID card cannot be generated because a required image asset is missing or invalid", 503)
         response = HttpResponse(pdf, content_type="application/pdf")
         response["Content-Disposition"] = f'attachment; filename="{associate.associate_no}.pdf"'
         response["Cache-Control"] = "private, no-store"
         return response
+    finally:
+        db.close()
+
+
+@require_POST
+@roles("ADMIN")
+def associate_qr_credential(request, associate_id):
+    """Rotate or revoke an associate QR credential; no bearer token is logged."""
+    body = parse_body(request)
+    if body is None:
+        return api_error("Invalid QR credential request", 422)
+    action = str(body.get("action", "")).strip().lower()
+    if action not in {"regenerate", "revoke"}:
+        return api_error("Action must be regenerate or revoke", 422)
+    db = database()
+    try:
+        db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
+        associate = find_associate(db, associate_id)
+        if not associate:
+            db.rollback()
+            return api_error("Associate not found", 404)
+        if action == "regenerate":
+            associate.qr_credential_version = (associate.qr_credential_version or 0) + 1
+            _token, token_hash, encrypted = issue_associate_qr_token(associate.qr_credential_version)
+            associate.qr_token_hash = token_hash
+            associate.qr_token_encrypted = encrypted
+            associate.qr_credential_status = "ACTIVE"
+            event_action = "REGENERATED"
+        else:
+            associate.qr_token_hash = None
+            associate.qr_token_encrypted = None
+            associate.qr_credential_version = (associate.qr_credential_version or 0) + 1
+            associate.qr_credential_status = "REVOKED"
+            event_action = "REVOKED"
+        db.add(AssociateQrCredentialEvent(
+            associate_id=associate.id, operator_id=request.operator["id"],
+            action=event_action, credential_version=associate.qr_credential_version,
+        ))
+        db.commit()
+        return JsonResponse({"associate_id": associate.associate_id,
+                             "credential_status": associate.qr_credential_status,
+                             "credential_version": associate.qr_credential_version,
+                             "message": "Credential regenerated. Download a new ID card." if action == "regenerate" else "Credential revoked."})
+    except Exception as exc:
+        db.rollback()
+        logger.error("Associate QR credential update failed (%s)", type(exc).__name__)
+        return api_error("QR credential update could not be completed", 409)
     finally:
         db.close()
 
@@ -531,20 +604,7 @@ def gate_history(request):
             presence_types = {"ASSOCIATES_INSIDE": "ASSOCIATE", "WORKERS_INSIDE": "ASSOCIATE", "VISITORS_INSIDE": "VISITOR"}
             if presence not in presence_types:
                 return api_error("Invalid presence filter", 422)
-            latest_presence = select(
-                GateTransaction.id.label("transaction_id"),
-                GateTransaction.person_type.label("person_type"),
-                GateTransaction.person_id.label("person_id"),
-                GateTransaction.event_type.label("event_type"),
-                func.row_number().over(
-                    partition_by=(GateTransaction.person_type, GateTransaction.person_id),
-                    order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
-                ).label("position"),
-            ).where(
-                GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
-                GateTransaction.validation_result == "ACCEPTED",
-                GateTransaction.event_type.in_(("ENTRY", "EXIT")),
-            ).subquery()
+            latest_presence = _latest_accepted_gate_events()
             inside_entries = select(latest_presence.c.transaction_id).where(
                 latest_presence.c.position == 1,
                 latest_presence.c.event_type == "ENTRY",
@@ -568,27 +628,51 @@ def gate_report(request):
     db = database()
     try:
         target = date.fromisoformat(request.GET["report_date"]) if request.GET.get("report_date") else today_local()
-        rows = list(db.scalars(select(GateTransaction).where(GateTransaction.event_date == target).order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())))
-        accepted = [row for row in rows if row.validation_result == "ACCEPTED"]
-        latest_people_events = {}
-        person_events = db.scalars(
-            select(GateTransaction)
-            .where(
-                GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
-                GateTransaction.validation_result == "ACCEPTED",
-                GateTransaction.event_type.in_(("ENTRY", "EXIT")),
+        counts = db.execute(
+            select(
+                func.count(GateTransaction.id).label("total_transactions"),
+                func.coalesce(
+                    func.sum(
+                        case((and_(GateTransaction.validation_result == "ACCEPTED", GateTransaction.event_type == "ENTRY"), 1), else_=0)
+                    ),
+                    0,
+                ).label("accepted_entries"),
+                func.coalesce(
+                    func.sum(
+                        case((and_(GateTransaction.validation_result == "ACCEPTED", GateTransaction.event_type == "EXIT"), 1), else_=0)
+                    ),
+                    0,
+                ).label("accepted_exits"),
+                func.coalesce(
+                    func.sum(case((GateTransaction.validation_result == "REJECTED", 1), else_=0)),
+                    0,
+                ).label("rejected"),
+                func.count(
+                    func.distinct(
+                        case((GateTransaction.validation_result == "ACCEPTED", GateTransaction.person_id), else_=None)
+                    )
+                ).label("unique_persons"),
+            ).where(GateTransaction.event_date == target)
+        ).one()
+        rows = list(
+            db.scalars(
+                select(GateTransaction)
+                .where(GateTransaction.event_date == target)
+                .order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())
             )
-            .order_by(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc())
         )
-        for event in person_events:
-            latest_people_events.setdefault((event.person_type, event.person_id), event)
-        inside_rows = [event for event in latest_people_events.values() if event.event_type == "ENTRY"]
-        inside_details = _resolve_person_details(db, inside_rows)
-        inside_people = [serialize_gate(event, *inside_details.get(event.person_id, (None, None))) for event in inside_rows]
-        transaction_details = _resolve_person_details(db, rows)
-        return JsonResponse({"date": target.isoformat(), "total_transactions": len(rows),
-            "accepted_entries": sum(row.event_type == "ENTRY" for row in accepted),
-            "accepted_exits": sum(row.event_type == "EXIT" for row in accepted),
+        latest_people_events = _latest_accepted_gate_events()
+        inside_rows = db.scalars(
+            select(GateTransaction)
+            .join(latest_people_events, GateTransaction.id == latest_people_events.c.transaction_id)
+            .where(latest_people_events.c.position == 1, latest_people_events.c.event_type == "ENTRY")
+            .order_by(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc())
+        ).all()
+        details = _resolve_person_details(db, [*inside_rows, *rows])
+        inside_people = [serialize_gate(event, *details.get(event.person_id, (None, None))) for event in inside_rows]
+        return JsonResponse({"date": target.isoformat(), "total_transactions": counts.total_transactions,
+            "accepted_entries": counts.accepted_entries,
+            "accepted_exits": counts.accepted_exits,
             "estimated_associates_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
             "estimated_visitors_inside": sum(event.person_type == "VISITOR" for event in inside_rows),
             # Backward-compatible aliases
@@ -597,9 +681,9 @@ def gate_report(request):
             "visitors_inside": [person for person in inside_people if person["person_type"] == "VISITOR"],
             # Backward-compatible aliases
             "workers_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
-            "rejected": sum(row.validation_result == "REJECTED" for row in rows),
-            "unique_persons": len({row.person_id for row in accepted}),
-            "transactions": [serialize_gate(row, *transaction_details.get(row.person_id, (None, None))) for row in rows]})
+            "rejected": counts.rejected,
+            "unique_persons": counts.unique_persons,
+            "transactions": [serialize_gate(row, *details.get(row.person_id, (None, None))) for row in rows]})
     except ValueError:
         return api_error("Invalid report date", 422)
     finally:
@@ -634,6 +718,11 @@ def visitors(request):
                     saved.write_bytes(photo); visitor.photo_path = saved.name; db.flush()
                 db.commit()
                 return JsonResponse(serialize_visitor(visitor), status=201)
+            except AadhaarVerificationError:
+                db.rollback()
+                if saved:
+                    saved.unlink(missing_ok=True)
+                return api_error("Aadhaar uniqueness could not be verified. Contact an administrator.", 503)
             except ValueError as ve:
                 db.rollback()
                 if saved:

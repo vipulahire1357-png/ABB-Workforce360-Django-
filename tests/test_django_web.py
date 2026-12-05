@@ -14,8 +14,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from backend import db as dbmod
-from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt
-from backend.services.identity import encrypt_aadhaar
+from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt, AssociateQrCredentialEvent
+from backend.services.identity import encrypt_aadhaar, decrypt_associate_qr_token, resolve_associate_qr
 from backend.services.timezone import now_local
 from datetime import date
 
@@ -43,7 +43,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.client = Client(enforce_csrf_checks=True)
         with dbmod.SessionLocal() as db:
             db.query(Admin).delete()
-            db.query(Associate).delete()
+            db.query(AssociateQrCredentialEvent).delete(); db.query(Associate).delete()
             db.query(Visitor).delete(); db.query(GateTransaction).delete(); db.query(CanteenTransaction).delete(); db.query(Sequence).delete(); db.query(LoginAttempt).delete()
             db.add(Admin(username="test-admin", password_hash=PasswordHasher().hash("test-password-long"), role="ADMIN"))
             db.add(Admin(username="gate-user", password_hash=PasswordHasher().hash("gate-password-long"), role="GATE"))
@@ -103,6 +103,8 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(self.client.post("/api/associates", data={}, HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
         self.assertEqual(self.client.post(f"/api/associates/{associate_id}/status", data=json.dumps({"status":"Inactive"}),
             content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/associates/{associate_id}/qr-credential", data=json.dumps({"action":"revoke"}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
         self.assertEqual(self.client.get(f"/api/associates/{associate_id}/id-card").status_code, 403)
         detail = self.client.get(f"/api/associates/{associate_id}")
         self.assertEqual(detail.status_code, 200)
@@ -117,21 +119,28 @@ class DjangoWebAdapterTests(SimpleTestCase):
         from backend.config import Settings
         missing_hosts = Settings(_env_file=None, environment="production", session_secret="s" * 48,
             associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            cookie_secure=True)
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True)
         with self.assertRaisesRegex(RuntimeError, "WIR_ALLOWED_HOSTS"):
             missing_hosts.validate_production()
+        missing_secret = Settings(_env_file=None, environment="production", session_secret="",
+            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True,
+            allowed_hosts="workforce.example.test")
+        with self.assertRaisesRegex(RuntimeError, "WIR_SESSION_SECRET"):
+            missing_secret.validate_production()
+        self.assertFalse(Settings(_env_file=None).debug)
         production = Settings(_env_file=None, environment="production", session_secret="s" * 48,
             associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            cookie_secure=True, allowed_hosts="workforce.example.test")
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True, allowed_hosts="workforce.example.test")
         production.validate_production()
         invalid_cookie = Settings(_env_file=None, environment="production", session_secret="s" * 48,
             associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            allowed_hosts="workforce.example.test", cookie_secure=False)
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", allowed_hosts="workforce.example.test", cookie_secure=False)
         with self.assertRaisesRegex(RuntimeError, "WIR_COOKIE_SECURE"):
             invalid_cookie.validate_production()
         invalid_origin = Settings(_env_file=None, environment="production", session_secret="s" * 48,
             associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            cookie_secure=True, allowed_hosts="workforce.example.test", csrf_trusted_origins="http://workforce.example.test")
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True, allowed_hosts="workforce.example.test", csrf_trusted_origins="http://workforce.example.test")
         with self.assertRaisesRegex(RuntimeError, "HTTPS origins"):
             invalid_origin.validate_production()
 
@@ -179,6 +188,129 @@ class DjangoWebAdapterTests(SimpleTestCase):
             for route, allowed in route_roles.items():
                 response = self.client.get(route)
                 self.assertEqual(response.status_code, 200 if role in allowed else 403, f"{role} access to {route}")
+
+    def test_gate_report_uses_latest_accepted_event_for_inside_status(self):
+        from datetime import datetime, timedelta, timezone
+
+        target = date(2026, 2, 3)
+        now = datetime(2026, 2, 3, 15, tzinfo=timezone.utc)
+        ids = ("WFQ-REPORT-INSIDE", "WFQ-REPORT-CLOSED", "WFQ-REPORT-NONE")
+        with dbmod.SessionLocal() as db:
+            db.add_all(
+                [
+                    Associate(
+                        associate_no=f"WF-A-REPORT-{index}",
+                        associate_id=associate_id,
+                        name=f"Report Associate {index}",
+                        contractor_name="Test",
+                        joining_date=target,
+                        contact_no=f"987654320{index}",
+                        emergency_contact=f"987654321{index}",
+                        aadhaar_last4=f"{index:04}",
+                        photo_path="missing.jpg",
+                        status="Active",
+                    )
+                    for index, associate_id in enumerate(ids, start=1)
+                ]
+            )
+            db.flush()
+            db.add_all(
+                [
+                    GateTransaction(
+                        event_date=target,
+                        scan_timestamp=now,
+                        person_id=ids[0],
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=ids[0],
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=target - timedelta(days=30),
+                        scan_timestamp=now - timedelta(days=30),
+                        person_id=ids[1],
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=ids[1],
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=target,
+                        scan_timestamp=now - timedelta(minutes=1),
+                        person_id=ids[1],
+                        person_type="ASSOCIATE",
+                        event_type="EXIT",
+                        qr_code_scanned=ids[1],
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=target,
+                        scan_timestamp=now - timedelta(minutes=2),
+                        person_id=ids[2],
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=ids[2],
+                        validation_result="REJECTED",
+                    ),
+                ]
+            )
+            db.commit()
+
+        self.login()
+        response = self.client.get(f"/api/gate/report?report_date={target.isoformat()}")
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(report["estimated_associates_inside"], 1)
+        self.assertEqual(report["estimated_workers_inside"], 1)
+        self.assertEqual([person["person_id"] for person in report["associates_inside"]], [ids[0]])
+        self.assertEqual(report["accepted_entries"], 1)
+        self.assertEqual(report["accepted_exits"], 1)
+        self.assertEqual(report["rejected"], 1)
+        self.assertEqual(report["total_transactions"], 3)
+        self.assertEqual(report["unique_persons"], 2)
+        self.assertEqual(len(report["transactions"]), 3)
+        self.assertEqual(report["transactions"][0]["qr_code_scanned"], ids[0])
+
+        history = self.client.get("/api/gate/transactions?presence=ASSOCIATES_INSIDE")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual({item["person_id"] for item in history.json()["items"]}, {ids[0]})
+
+    def test_gate_report_does_not_materialize_historical_transactions(self):
+        from sqlalchemy import event
+
+        history_size = 20_000
+        values = []
+        for index in range(history_size // 2):
+            person_id = f"WFQ-HISTORY-{index:05}"
+            values.extend(
+                [
+                    ("2020-01-01", "2020-01-01 08:00:00", person_id, "ASSOCIATE", "ENTRY", person_id, "ACCEPTED"),
+                    ("2020-01-01", "2020-01-01 18:00:00", person_id, "ASSOCIATE", "EXIT", person_id, "ACCEPTED"),
+                ]
+            )
+        with dbmod.engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO gate_transactions "
+                "(event_date, scan_timestamp, person_id, person_type, event_type, barcode_scanned, validation_result) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                values,
+            )
+
+        loaded_gate_rows = []
+        def remember_loaded_row(instance, _context):
+            loaded_gate_rows.append(instance)
+
+        event.listen(GateTransaction, "load", remember_loaded_row)
+        try:
+            self.login()
+            response = self.client.get("/api/gate/report?report_date=2026-02-03")
+        finally:
+            event.remove(GateTransaction, "load", remember_loaded_row)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["estimated_associates_inside"], 0)
+        self.assertEqual(response.json()["transactions"], [])
+        self.assertEqual(loaded_gate_rows, [])
 
     def add_associate(self, status="Active"):
         app_settings = __import__("backend.config", fromlist=["settings"]).settings
@@ -421,6 +553,12 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.assertIn("associate_id", record)
             self.assertIn("worker_id", record)
             self.assertTrue((app_settings.upload_dir / f"{record['associate_id']}.jpg").exists())
+            with dbmod.SessionLocal() as db:
+                saved_associate = db.query(Associate).filter_by(associate_id=record["associate_id"]).one()
+                qr_value = decrypt_associate_qr_token(saved_associate.qr_token_encrypted)
+                self.assertTrue(qr_value.startswith("WFQR1-"))
+                self.assertIs(resolve_associate_qr(db, qr_value), saved_associate)
+                self.assertEqual(saved_associate.qr_credential_status, "ACTIVE")
             card=self.client.get(f"/api/associates/{record['associate_id']}/id-card")
             self.assertEqual(card.status_code,200,card.content[:200])
             from pypdf import PdfReader
@@ -451,13 +589,201 @@ class DjangoWebAdapterTests(SimpleTestCase):
             db.commit()
         image = io.BytesIO(); Image.new("RGB", (100, 140), (40, 60, 80)).save(image, "JPEG")
         try:
-            response = self.client.post("/api/associates", data={"name":"Potential Duplicate", "contractor_name":"Test Contractor",
-                "joining_date":"2026-01-03", "contact_no":"9876543212", "emergency_contact":"9876543213",
-                "aadhaar_no":"000000009012", "photo":SimpleUploadedFile("photo.jpg", image.getvalue(), content_type="image/jpeg")},
-                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            with self.assertLogs("backend.services.aadhaar", level="ERROR") as logs:
+                response = self.client.post("/api/associates", data={"name":"Potential Duplicate", "contractor_name":"Test Contractor",
+                    "joining_date":"2026-01-03", "contact_no":"9876543212", "emergency_contact":"9876543213",
+                    "aadhaar_no":"000000009012", "photo":SimpleUploadedFile("photo.jpg", image.getvalue(), content_type="image/jpeg")},
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
             self.assertEqual(response.status_code, 503)
+            self.assertNotIn("000000009012", "".join(logs.output))
             with dbmod.SessionLocal() as db:
                 self.assertEqual(db.query(Associate).count(), 1)
         finally:
             app_settings.aadhaar_encryption_key, app_settings.upload_dir = original_key, original_upload
             tmp.cleanup()
+
+    def test_aadhaar_duplicate_check_compares_every_candidate_full_value(self):
+        from backend.services.aadhaar import has_duplicate_aadhaar
+        from backend.config import settings as app_settings
+        from cryptography.fernet import Fernet
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        try:
+            with dbmod.SessionLocal() as db:
+                first = Associate(associate_no="WF-A-11", associate_id="WFQ-AADHAAR-11", name="One",
+                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543211",
+                    emergency_contact="9876543201", aadhaar_encrypted=encrypt_aadhaar("111122223456"),
+                    aadhaar_last4="3456", photo_path="one.jpg", status="Inactive")
+                second = Associate(associate_no="WF-A-12", associate_id="WFQ-AADHAAR-12", name="Two",
+                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543212",
+                    emergency_contact="9876543202", aadhaar_encrypted=encrypt_aadhaar("999988883456"),
+                    aadhaar_last4="3456", photo_path="two.jpg", status="Active")
+                db.add_all([first, second]); db.commit()
+                self.assertTrue(has_duplicate_aadhaar(db, Associate, "9999 8888 3456"))
+                self.assertFalse(has_duplicate_aadhaar(db, Associate, "777766663456"))
+                self.assertFalse(has_duplicate_aadhaar(db, Associate, "999988883456", exclude_id=second.id))
+        finally:
+            app_settings.aadhaar_encryption_key = old_key
+
+    def test_concurrent_aadhaar_registrations_are_serialized_before_duplicate_check(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Barrier
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.orm import sessionmaker
+        from backend.services.aadhaar import has_duplicate_aadhaar
+        from backend.config import settings as app_settings
+        from cryptography.fernet import Fernet
+
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        with TemporaryDirectory() as folder:
+            engine = create_engine(f"sqlite:///{Path(folder, 'aadhaar-race.sqlite3').as_posix()}",
+                connect_args={"check_same_thread":False,"timeout":30})
+            Base.metadata.create_all(engine)
+            factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+            barrier = Barrier(2)
+
+            def register(index):
+                with factory() as db:
+                    barrier.wait()
+                    db.execute(text("BEGIN IMMEDIATE"))
+                    if has_duplicate_aadhaar(db, Associate, "123456789012"):
+                        db.rollback()
+                        return False
+                    db.add(Associate(associate_no=f"WF-A-{index}", associate_id=f"WFQ-RACE-{index}", name="Race",
+                        contractor_name="C", joining_date=date(2026,1,1), contact_no=f"98765432{index:02d}",
+                        emergency_contact=f"98765000{index:02d}", aadhaar_encrypted=encrypt_aadhaar("123456789012"),
+                        aadhaar_last4="9012", photo_path="race.jpg", status="Active"))
+                    db.commit()
+                    return True
+
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(register, (1, 2)))
+                self.assertEqual(sorted(results), [False, True])
+                with factory() as db:
+                    self.assertEqual(db.query(Associate).count(), 1)
+            finally:
+                engine.dispose()
+        app_settings.aadhaar_encryption_key = old_key
+
+    def test_aadhaar_key_rotation_reencrypts_records_and_allows_old_key_removal(self):
+        from backend.config import settings as app_settings
+        from backend.services.identity import decrypt_aadhaar
+        from backend.services.rotate_aadhaar_key import rotate_records
+        from cryptography.fernet import Fernet
+
+        old_primary = app_settings.aadhaar_encryption_key
+        old_previous = app_settings.aadhaar_encryption_key_previous
+        old_key, new_key = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+        try:
+            app_settings.aadhaar_encryption_key = old_key
+            app_settings.aadhaar_encryption_key_previous = ""
+            with dbmod.SessionLocal() as db:
+                db.add(Associate(associate_no="WF-A-ROTATE", associate_id="WFQ-ROTATE", name="Rotation",
+                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543261",
+                    emergency_contact="9876543262", aadhaar_encrypted=encrypt_aadhaar("123456789012"),
+                    aadhaar_last4="9012", photo_path="rotate.jpg", status="Active"))
+                db.add(Visitor(visitor_no="WF-V-ROTATE", visitor_id="VIS-ROTATE", name="Rotation",
+                    company_name="C", location="Site", host="Host", purpose="Test", contact_no="9876543263",
+                    aadhaar_encrypted=encrypt_aadhaar("987654321098"), aadhaar_last4="1098",
+                    registration_timestamp=now_local(), expiration_timestamp=now_local()+timedelta(days=1), status="Active"))
+                db.commit()
+            app_settings.aadhaar_encryption_key = new_key
+            app_settings.aadhaar_encryption_key_previous = old_key
+            with dbmod.SessionLocal() as db:
+                rotated, skipped = rotate_records(db, batch_size=1)
+                db.commit()
+            self.assertEqual((rotated, skipped), (2, 0))
+            app_settings.aadhaar_encryption_key_previous = ""
+            with dbmod.SessionLocal() as db:
+                self.assertEqual(decrypt_aadhaar(db.query(Associate).one().aadhaar_encrypted), "123456789012")
+                self.assertEqual(decrypt_aadhaar(db.query(Visitor).one().aadhaar_encrypted), "987654321098")
+        finally:
+            app_settings.aadhaar_encryption_key = old_primary
+            app_settings.aadhaar_encryption_key_previous = old_previous
+
+    def test_visitor_aadhaar_duplicate_policy_is_active_visitors_only(self):
+        from backend.services.visitors import register_visitor
+        from backend.config import settings as app_settings
+        from cryptography.fernet import Fernet
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        common = dict(name="Visitor", company_name="Co", location="Site", host="Host", purpose="Visit",
+                      contact_no="9876543299", photo_path=None, operator_id=1)
+        try:
+            with dbmod.SessionLocal() as db:
+                first = register_visitor(db, **common, aadhaar_no="111122223456"); db.commit()
+                first.status = "Inactive"; db.commit()
+                different = register_visitor(db, **{**common, "contact_no":"9876543288"}, aadhaar_no="999988883456")
+                db.commit()
+                self.assertNotEqual(first.id, different.id)
+                with self.assertRaisesRegex(ValueError, "Aadhaar number already"):
+                    register_visitor(db, **{**common, "contact_no":"9876543277"}, aadhaar_no="999988883456")
+        finally:
+            app_settings.aadhaar_encryption_key = old_key
+
+    def test_random_associate_qr_is_revocable_and_scanners_accept_only_current_token(self):
+        from backend.config import settings as app_settings
+        from cryptography.fernet import Fernet
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        associate_id = self.add_associate()
+        try:
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                legacy_token = associate_id
+                self.assertIsNone(decrypt_associate_qr_token(associate.qr_token_encrypted))
+                self.assertIs(resolve_associate_qr(db, legacy_token), associate)
+            self.login()
+            headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+            rotated = self.client.post(f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action":"regenerate"}), content_type="application/json", **headers)
+            self.assertEqual(rotated.status_code, 200, rotated.content)
+            self.assertEqual(rotated.json()["credential_version"], 2)
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                current_token = decrypt_associate_qr_token(associate.qr_token_encrypted)
+                self.assertNotEqual(current_token, legacy_token)
+                self.assertTrue(current_token.startswith("WFQR2-"))
+                self.assertNotIn("123456789012", current_token)
+                import hashlib
+                self.assertEqual(associate.qr_token_hash, hashlib.sha256(current_token.encode()).hexdigest())
+                self.assertNotEqual(associate.qr_token_encrypted, current_token)
+                self.assertEqual(db.query(AssociateQrCredentialEvent).filter_by(associate_id=associate.id, action="REGENERATED").count(), 1)
+            self.login("gate-user", "gate-password-long")
+            csrf = self.client.cookies["csrftoken"].value
+            rejected_legacy = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            self.assertFalse(rejected_legacy.json()["accepted"])
+            accepted_current = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":current_token}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            self.assertTrue(accepted_current.json()["accepted"])
+            with dbmod.SessionLocal() as db:
+                scan_event = db.query(GateTransaction).filter_by(person_id=associate_id, validation_result="ACCEPTED").one()
+                self.assertNotEqual(scan_event.qr_code_scanned, current_token)
+                self.assertEqual(scan_event.qr_code_scanned, associate_id)
+            from backend.services.timezone import now_local
+            canteen_time = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
+            self.login("canteen-user", "canteen-password-long")
+            csrf = self.client.cookies["csrftoken"].value
+            with patch("backend.services.canteen.now_local", return_value=canteen_time):
+                canteen_accept = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":current_token}),
+                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            self.assertTrue(canteen_accept.json()["accepted"], canteen_accept.content)
+            self.login()
+            revoked = self.client.post(f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action":"revoke"}), content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            self.assertEqual(revoked.status_code, 200)
+            self.login("canteen-user", "canteen-password-long")
+            csrf = self.client.cookies["csrftoken"].value
+            with patch("backend.services.canteen.now_local", return_value=canteen_time):
+                scan = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":current_token}),
+                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            self.assertFalse(scan.json()["accepted"])
+            self.assertEqual(scan.json()["reason"], "PERSON_NOT_FOUND")
+        finally:
+            app_settings.aadhaar_encryption_key = old_key

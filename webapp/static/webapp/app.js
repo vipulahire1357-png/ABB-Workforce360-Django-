@@ -899,6 +899,25 @@
         const actions = document.createElement("td");
         actions.className = "cell-actions";
         actions.append(mkLink("ID Card", `/api/associates/${encodeURIComponent(a.associate_id)}/id-card`));
+        actions.append(mkButton("Regenerate QR", "btn btn-secondary btn-xs", async () => {
+          try {
+            await api(`/api/associates/${encodeURIComponent(a.associate_id)}/qr-credential`, {
+              method: "POST", body: JSON.stringify({ action: "regenerate" }),
+            });
+            await downloadPdf(`/api/associates/${encodeURIComponent(a.associate_id)}/id-card`);
+            notice(`A new QR credential was issued for ${a.name}.`);
+          } catch (e) { notice(e.message, true); }
+        }));
+        actions.append(mkButton("Revoke QR", "btn btn-secondary btn-xs", () => {
+          confirmAction("Revoke Associate QR", `Revoke the current QR credential for ${a.name}?`, "Revoke", async () => {
+            try {
+              await api(`/api/associates/${encodeURIComponent(a.associate_id)}/qr-credential`, {
+                method: "POST", body: JSON.stringify({ action: "revoke" }),
+              });
+              notice(`QR credential revoked for ${a.name}.`);
+            } catch (e) { notice(e.message, true); }
+          });
+        }));
         actions.append(mkButton(
           a.status === "Active" ? "Deactivate" : "Activate",
           `btn btn-secondary btn-xs`,

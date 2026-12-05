@@ -91,7 +91,7 @@ Edit `.env` before starting. Set unique random values of at least 32 bytes for:
 
 Keep the same secret for an existing database because generated associate IDs depend on it. Visitor IDs use `WIR_VISITOR_ID_SECRET` when configured; otherwise they use the associate ID secret.
 
-Set `WIR_AADHAAR_ENCRYPTION_KEY` to a Fernet key before registering records that contain Aadhaar data. Generate one with:
+Set `WIR_AADHAAR_ENCRYPTION_KEY` to a Fernet key before registering records that contain Aadhaar data. In production, also set a separate `WIR_QR_ENCRYPTION_KEY` so issued QR tokens can be reprinted while only their SHA-256 hashes are used for scanner lookup. Generate each key independently with:
 
 ```sh
 # Windows PowerShell
@@ -101,7 +101,8 @@ Set `WIR_AADHAAR_ENCRYPTION_KEY` to a Fernet key before registering records that
 .venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep the original encryption key for an existing database. Without a valid key, Aadhaar registration is unavailable.
+Keep the original encryption key for an existing database. Without a valid key, Aadhaar registration is unavailable. To rotate it, take a verified backup, configure the new primary key and put the old key in `WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS`, run `python -m backend.services.rotate_aadhaar_key`, verify success, then remove the previous key and restart. The command re-encrypts associates and visitors in bounded batches inside one transaction; any decryption or verification failure rolls back the entire rotation. Do not remove the old key before the command succeeds.
+Keep both keys in the deployment secret store and back them up securely. Losing the Aadhaar key prevents duplicate verification and decryption; losing the QR key prevents reprinting active QR cards, but does not stop scanners validating their stored hashes. Regenerate affected QR credentials if the QR encryption key is lost.
 
 The configuration uses:
 
@@ -123,7 +124,7 @@ The configuration uses:
 
 Paths can be relative to the repository root or absolute. Keep the database and uploads in persistent storage. Never commit `.env`, `secrets.md`, database files, or real photos.
 
-Production startup fails when required secrets (including the Aadhaar encryption key), allowed hosts, secure cookies, or HTTPS settings are missing or unsafe. Secure session and CSRF cookies, SSL redirects, content-type protection, and HSTS are enabled in production. HSTS applies to subdomains only when `WIR_HSTS_INCLUDE_SUBDOMAINS=true` is explicitly confirmed. Do not enable the proxy header option unless the reverse proxy is trusted and configured accordingly.
+Production startup fails when required secrets (including the Aadhaar and QR encryption keys), allowed hosts, secure cookies, or HTTPS settings are missing or unsafe. `DEBUG` defaults to false, and configured allowed hosts are read from `WIR_ALLOWED_HOSTS`. Secure session and CSRF cookies, SSL redirects, content-type protection, and HSTS are enabled in production. HSTS applies to subdomains only when `WIR_HSTS_INCLUDE_SUBDOMAINS=true` is explicitly confirmed. Do not enable the proxy header option unless the reverse proxy is trusted and configured accordingly.
 
 ### Create an operator account
 
@@ -188,6 +189,7 @@ All paths are relative to the local server root. Protected routes require an aut
 | `POST/PATCH /api/associates/{id}/status` | Update associate status | `ADMIN` |
 | `GET /api/associates/{id}/photo` | Photo used in authorized scan/history workflows | All roles |
 | `GET /api/associates/{id}/id-card` | Associate ID card containing personal information | `ADMIN` |
+| `POST /api/associates/{id}/qr-credential` | Regenerate or revoke the associate QR credential | `ADMIN` |
 | `POST /api/gate/scan`, `GET /api/gate/transactions`, `GET /api/gate/report` | Gate scans and reports | `ADMIN`, `GATE` |
 | `POST /api/gate/manual-exit` | Manual exit (time-restricted) | `ADMIN`, `GATE` |
 | `GET/POST /api/visitors`, `GET /api/visitors/{id}` | Visitor registration and lookup | `ADMIN`, `GATE` |
@@ -204,6 +206,8 @@ The following `/api/workers/` routes are maintained as aliases for backward comp
 | `/api/workers/search` | `/api/associates/search` |
 | `/api/workers/{id}` | `/api/associates/{id}` |
 | `/api/workers/{id}/status` | `/api/associates/{id}/status` |
+
+New associate cards use random versioned QR tokens. Existing printed associate cards continue to work after migration as `LEGACY` credentials. Administrators can use **Regenerate QR** to download a new card; that immediately invalidates the previous card. **Revoke QR** invalidates a credential without issuing a replacement. Plan a staged reissue with site operators before regenerating legacy cards. QR generation and revocation are recorded without storing bearer tokens in the audit log.
 | `/api/workers/{id}/photo` | `/api/associates/{id}/photo` |
 | `/api/workers/{id}/id-card` | `/api/associates/{id}/id-card` |
 
@@ -266,7 +270,7 @@ Before running the first migration on a production copy, create and verify a bac
 
 ## Production deployment checklist
 
-- Set `WIR_ENVIRONMENT=production`, strong unique session/associate secrets, `WIR_COOKIE_SECURE=true`, and the correct allowed hosts.
+- Set `WIR_ENVIRONMENT=production`, strong unique session/associate secrets, dedicated Aadhaar and QR Fernet keys, `WIR_COOKIE_SECURE=true`, and the correct allowed hosts.
 - Set CSRF trusted origins for cross-origin deployments; keep the list empty for a same-origin deployment.
 - Run `python manage.py collectstatic --noinput`; serve the resulting `staticfiles/` directory from the reverse proxy.
 - Use Waitress with `python -m backend.server --host 127.0.0.1 --port 8000`, behind the supplied Nginx example. Do not expose Django's development server or Waitress directly to the internet.

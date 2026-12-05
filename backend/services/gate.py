@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import Associate, Visitor, GateTransaction
+from backend.services.identity import resolve_associate_qr, safe_scanned_qr_reference
 from backend.services.timezone import site_tz, now_local
 
 MIN_MINUTES = 10  # Minimum time between ENTRY and EXIT
@@ -121,16 +122,17 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
     event_date = scan_ts.date()
 
     # --- Try associate ---
-    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    associate = resolve_associate_qr(db, qr_code)
     if associate:
+        qr_reference = safe_scanned_qr_reference(qr_code, associate_id=associate.associate_id)
         person = _person_associate(associate)
         if associate.status != "Active":
             _record(db, event_date=event_date, scan_ts=scan_ts, person_id=associate.associate_id,
-                    person_type="ASSOCIATE", event_type="ENTRY", qr_code=qr_code,
+                    person_type="ASSOCIATE", event_type="ENTRY", qr_code=qr_reference,
                     result="REJECTED", reason="ASSOCIATE_INACTIVE", operator_id=operator_id)
             return ScanResult(False, None, "ASSOCIATE_INACTIVE", person)
         return _state_machine(db, associate.associate_id, "ASSOCIATE", person,
-                              qr_code, scan_ts, event_date, operator_id)
+                              qr_reference, scan_ts, event_date, operator_id)
 
     # --- Try visitor ---
     visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == qr_code))
@@ -156,8 +158,9 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
                               qr_code, scan_ts, event_date, operator_id)
 
     # --- Unknown ID ---
-    _record(db, event_date=event_date, scan_ts=scan_ts, person_id=qr_code,
-            person_type="UNKNOWN", event_type="ENTRY", qr_code=qr_code,
+    qr_reference = safe_scanned_qr_reference(qr_code)
+    _record(db, event_date=event_date, scan_ts=scan_ts, person_id=qr_reference,
+            person_type="UNKNOWN", event_type="ENTRY", qr_code=qr_reference,
             result="REJECTED", reason="INVALID_ID", operator_id=operator_id)
     return ScanResult(False, None, "INVALID_ID")
 
@@ -178,8 +181,9 @@ def process_manual_exit(db: Session, qr_code: str, operator_id: int | None) -> S
     current_hour = scan_ts.hour
 
     # --- Try associate ---
-    associate = db.scalar(select(Associate).where(Associate.associate_id == qr_code))
+    associate = resolve_associate_qr(db, qr_code)
     if associate:
+        qr_reference = safe_scanned_qr_reference(qr_code, associate_id=associate.associate_id)
         person = _person_associate(associate)
         if associate.status != "Active":
             return ScanResult(False, None, "ASSOCIATE_INACTIVE", person)
@@ -194,7 +198,7 @@ def process_manual_exit(db: Session, qr_code: str, operator_id: int | None) -> S
         if exits:
             return ScanResult(False, None, "ALREADY_EXITED", person)
         txn = _record(db, event_date=event_date, scan_ts=scan_ts, person_id=associate.associate_id,
-                      person_type="ASSOCIATE", event_type="EXIT", qr_code=qr_code,
+                      person_type="ASSOCIATE", event_type="EXIT", qr_code=qr_reference,
                       result="ACCEPTED", operator_id=operator_id, remark="Manual Exit")
         return ScanResult(True, "EXIT", "MANUAL_EXIT_ACCEPTED", person,
                           entries[0].scan_timestamp.isoformat(), transaction_id=txn.id)

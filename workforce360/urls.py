@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/associates/<str:associate_id>/status", views.associate_status),
     path("api/associates/<str:associate_id>/photo", views.associate_photo),
     path("api/associates/<str:associate_id>/id-card", views.associate_card),
+    path("api/associates/<str:associate_id>/qr-credential", views.associate_qr_credential),
 
     # Backward-compatible worker endpoints (aliases)
     path("api/workers", views.workers),
@@ -25,6 +26,7 @@ urlpatterns = [
     path("api/workers/<str:associate_id>/status", views.worker_status),
     path("api/workers/<str:associate_id>/photo", views.worker_photo),
     path("api/workers/<str:associate_id>/id-card", views.worker_card),
+    path("api/workers/<str:associate_id>/qr-credential", views.associate_qr_credential),
 
     # Gate endpoints
     path("api/gate/scan", views.gate_scan),

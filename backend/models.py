@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import String, Integer, Date, DateTime, ForeignKey, CheckConstraint, Index, UniqueConstraint
+from sqlalchemy import String, Integer, Date, DateTime, ForeignKey, CheckConstraint, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.db import Base
 
@@ -12,6 +12,8 @@ class Associate(Base):
         CheckConstraint("status IN ('Active','Inactive')", name="ck_worker_status"),
         Index("ix_workers_name", "name"),
         Index("ix_workers_joining_date_id", "joining_date", "id"),
+        Index("ix_workers_aadhaar_last4", "aadhaar_last4"),
+        Index("uq_workers_qr_token_hash", "qr_token_hash", unique=True),
         UniqueConstraint("contact_no", name="uq_associate_contact"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -31,6 +33,10 @@ class Associate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     qr_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    qr_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    qr_token_encrypted: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    qr_credential_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    qr_credential_status: Mapped[str] = mapped_column(String(10), nullable=False, default="LEGACY")
 
 
 # Backward-compatible alias so imports like `from backend.models import Worker` still work
@@ -42,6 +48,17 @@ class Sequence(Base):
     __tablename__ = "sequences"
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
     value: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AssociateQrCredentialEvent(Base):
+    __tablename__ = "associate_qr_credential_events"
+    __table_args__ = (Index("ix_associate_qr_events_associate_created", "associate_id", "created_at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    associate_id: Mapped[int] = mapped_column(Integer, ForeignKey("workers.id", ondelete="CASCADE"), nullable=False)
+    operator_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("admins.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(12), nullable=False)
+    credential_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 class Admin(Base):
     __tablename__ = "admins"
@@ -72,6 +89,7 @@ class Visitor(Base):
         Index("ix_visitors_name", "name"),
         Index("ix_visitors_status", "status"),
         Index("ix_visitors_status_registration_id", "status", "registration_timestamp", "id"),
+        Index("ix_visitors_status_aadhaar_last4", "status", "aadhaar_last4"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     visitor_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
@@ -98,6 +116,14 @@ class GateTransaction(Base):
         Index("ix_gate_person_date", "person_id", "event_date"),
         Index("ix_gate_event_date", "event_date"),
         Index("ix_gate_event_scan_id", "event_date", "scan_timestamp", "id"),
+        Index(
+            "ix_gate_presence_person_scan",
+            "person_type",
+            "person_id",
+            text("scan_timestamp DESC"),
+            text("id DESC"),
+            sqlite_where=text("validation_result = 'ACCEPTED' AND event_type IN ('ENTRY', 'EXIT')"),
+        ),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)

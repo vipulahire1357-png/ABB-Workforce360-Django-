@@ -190,7 +190,7 @@ def _photo_reader(associate) -> ImageReader:
         raise CardAssetError("The registered associate photo is missing or invalid.") from exc
 
 
-def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
+def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str, qr_value: str) -> None:
     _draw_card_base(c)
     _draw_header(c, "WORKFORCE360 ASSOCIATE ID", regular, bold)
 
@@ -208,7 +208,7 @@ def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
     contractor_y = name_y - (len(name_lines) - 1) * name_leading - 2.5 * mm
     contractor_lines, contractor_size = _fit_lines(associate.contractor_name, bold, 6.8, 5.2, identity_w, 1)
     _draw_lines_centered(c, contractor_lines, W / 2, contractor_y, bold, contractor_size, 2.8 * mm)
-    _draw_qr_code(c, associate.associate_id, 7.2 * mm, 18 * mm, regular)
+    _draw_qr_code(c, qr_value, 7.2 * mm, 18 * mm, regular)
 
 
 def _draw_back(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
@@ -246,12 +246,12 @@ def _draw_back(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
         c.line(label_x, separator_y, value_right, separator_y)
 
 
-def card_pdf(associate) -> bytes:
+def card_pdf(associate, *, qr_value: str | None = None) -> bytes:
     """Build a deterministic, duplex-ready vertical CR80 PDF from a stored associate record."""
     out = BytesIO()
     regular, bold = _font_names()
     c = canvas.Canvas(out, pagesize=(W, H), pageCompression=1, invariant=1)
-    _draw_front(c, associate, regular, bold)
+    _draw_front(c, associate, regular, bold, qr_value or associate.associate_id)
     c.showPage()
     _draw_back(c, associate, regular, bold)
     c.showPage()

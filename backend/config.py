@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     font_dir: Path | None = None
     session_secret: str = ""
     environment: str = "development"
-    debug: bool | None = None
+    debug: bool = False
     allowed_hosts: str = ""
     csrf_trusted_origins: str = ""
     secure_proxy_ssl_header: bool = False
@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     associate_id_secret: str = ""
     visitor_id_secret: str = ""
     aadhaar_encryption_key: str = ""
+    aadhaar_encryption_key_previous: str = ""
+    qr_encryption_key: str = ""
     site_timezone: str = "Asia/Kolkata"
     cookie_secure: bool = False
 
@@ -35,15 +37,35 @@ class Settings(BaseSettings):
         """Return the associate ID secret, falling back to legacy worker_id_secret."""
         return self.associate_id_secret or self.worker_id_secret
 
+    @property
+    def effective_qr_encryption_key(self) -> str:
+        # Existing development installs can reuse their Fernet key. Production
+        # must configure a dedicated key so QR and Aadhaar keys rotate separately.
+        return self.qr_encryption_key or ("" if self.is_production else self.aadhaar_encryption_key)
+
+    @property
+    def aadhaar_decryption_keys(self) -> tuple[str, ...]:
+        previous = tuple(key.strip() for key in self.aadhaar_encryption_key_previous.split(",") if key.strip())
+        return tuple(key for key in (self.aadhaar_encryption_key, *previous) if key)
+
     def validate_secrets(self):
         secret = self.effective_associate_secret
         for label, value in (("WIR_SESSION_SECRET", self.session_secret), ("WIR_ASSOCIATE_ID_SECRET / WIR_WORKER_ID_SECRET", secret)):
             if len(value.encode()) < 32 or value.startswith("replace-"):
                 raise RuntimeError(f"{label} must be configured with at least 32 random bytes")
-        if self.aadhaar_encryption_key:
+        for key in self.aadhaar_decryption_keys:
             from cryptography.fernet import Fernet
-            try: Fernet(self.aadhaar_encryption_key.encode())
-            except Exception as exc: raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY must be a valid Fernet key") from exc
+            try:
+                Fernet(key.encode())
+            except Exception as exc:
+                label = "WIR_AADHAAR_ENCRYPTION_KEY" if key == self.aadhaar_encryption_key else "WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS"
+                raise RuntimeError(f"{label} must contain valid Fernet keys") from exc
+        if self.aadhaar_encryption_key and self.aadhaar_encryption_key in self.aadhaar_decryption_keys[1:]:
+            raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS must not repeat the primary key")
+        if self.qr_encryption_key:
+            from cryptography.fernet import Fernet
+            try: Fernet(self.qr_encryption_key.encode())
+            except Exception as exc: raise RuntimeError("WIR_QR_ENCRYPTION_KEY must be a valid Fernet key") from exc
 
     @property
     def is_production(self) -> bool:
@@ -58,6 +80,8 @@ class Settings(BaseSettings):
         self.validate_secrets()
         if not self.aadhaar_encryption_key:
             raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY is required in production")
+        if not self.qr_encryption_key:
+            raise RuntimeError("WIR_QR_ENCRYPTION_KEY is required in production")
         hosts = [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
         if not hosts or "*" in hosts:
             raise RuntimeError("WIR_ALLOWED_HOSTS must list the production host names")

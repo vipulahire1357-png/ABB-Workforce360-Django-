@@ -7,10 +7,10 @@ legacy_settings.validate_production()
 BASE_DIR = ROOT
 if legacy_settings.is_production and not legacy_settings.session_secret:
     raise RuntimeError("WIR_SESSION_SECRET is required in production")
-SECRET_KEY = legacy_settings.session_secret or "development-only-secret-configure-WIR_SESSION_SECRET"
-DEBUG = legacy_settings.debug if legacy_settings.debug is not None else not legacy_settings.is_production
+SECRET_KEY = legacy_settings.session_secret or ("" if legacy_settings.is_production else "development-only-secret-configure-WIR_SESSION_SECRET")
+DEBUG = legacy_settings.debug
 ALLOWED_HOSTS = ([host.strip() for host in legacy_settings.allowed_hosts.split(",") if host.strip()]
-                 if legacy_settings.is_production else ["127.0.0.1", "localhost"])
+                 if legacy_settings.allowed_hosts else ["127.0.0.1", "localhost"])
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in legacy_settings.csrf_trusted_origins.split(",") if origin.strip()]
 ROOT_URLCONF = "workforce360.urls"
 WSGI_APPLICATION = "workforce360.wsgi.application"
@@ -77,5 +77,7 @@ LOGGING = {
     "loggers": {
         "webapp.views": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
         "webapp.apps": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
+        "backend.services.aadhaar": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
+        "backend.services.identity": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
     },
 }

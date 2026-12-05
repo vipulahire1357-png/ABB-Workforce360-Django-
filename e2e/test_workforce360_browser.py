@@ -27,6 +27,7 @@ def browser_server(tmp_path_factory):
     env.update(
         {
             "WIR_ENVIRONMENT": "development",
+            "WIR_DEBUG": "true",
             "WIR_DATABASE_URL": f"sqlite:///{db_file.as_posix()}",
             "WIR_SESSION_SECRET": "browser-test-session-secret-123456789012",
             "WIR_ASSOCIATE_ID_SECRET": "browser-test-associate-id-secret-123456",
@@ -222,6 +223,7 @@ def test_waitress_wsgi_health_endpoint(tmp_path):
     env.update(
         {
             "WIR_ENVIRONMENT": "development",
+            "WIR_DEBUG": "false",
             "WIR_DATABASE_URL": f"sqlite:///{db_file.as_posix()}",
             "WIR_SESSION_SECRET": "waitress-test-session-secret-123456789",
             "WIR_ASSOCIATE_ID_SECRET": "waitress-test-associate-secret-123456789",

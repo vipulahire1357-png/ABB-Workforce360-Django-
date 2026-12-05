@@ -60,6 +60,7 @@ jobs:
           WIR_SESSION_SECRET: production-ci-session-secret-not-real-1234567890-this-is-a-64-character-ci-only-random-looking-value
           WIR_ASSOCIATE_ID_SECRET: production-ci-associate-secret-not-real-123456-and-never-used-for-real-data
           WIR_AADHAAR_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          WIR_QR_ENCRYPTION_KEY: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
         run: python manage.py check --deploy
       - name: Run regression tests
         run: python -m pytest tests -q --basetemp=.pytest-work
