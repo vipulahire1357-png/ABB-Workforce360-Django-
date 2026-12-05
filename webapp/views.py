@@ -4,6 +4,7 @@ The existing SQLAlchemy schema is intentionally retained in place so this web
 layer can use the current local database and records without a lossy conversion.
 """
 import json
+import re
 from datetime import date
 from functools import wraps
 from pathlib import Path
@@ -277,18 +278,21 @@ def associates(request):
                 return api_error("Registration could not be completed", 409)
         page = max(1, int(request.GET.get("page", 1)))
         page_size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        sort = request.GET.get("sort", "associate_no")
-        direction = request.GET.get("direction", "asc")
+        sort = request.GET.get("sort", "joining_date")
+        direction = request.GET.get("direction", "desc")
         fields = {"associate_no": Associate.associate_no, "worker_no": Associate.associate_no,
                    "name": Associate.name, "joining_date": Associate.joining_date, "status": Associate.status}
         field = fields.get(sort, Associate.associate_no)
         stmt = select(Associate)
+        contact_no = re.sub(r"[\s()+-]", "", request.GET.get("contact_no", ""))[:15]
+        if contact_no:
+            stmt = stmt.where(Associate.contact_no.ilike(f"%{contact_no}%"))
         name = request.GET.get("name", "")[:100]
         if name:
             stmt = stmt.where(Associate.name.ilike(f"%{name}%"))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        order = field.desc() if direction == "desc" else field.asc()
-        rows = db.scalars(stmt.order_by(order).offset((page - 1) * page_size).limit(page_size)).all()
+        order = field.desc().nulls_last() if direction.lower() == "desc" else field.asc().nulls_last()
+        rows = db.scalars(stmt.order_by(order, Associate.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
         counts = {status: db.scalar(select(func.count()).select_from(Associate).where(Associate.status == status)) or 0 for status in ("Active", "Inactive")}
         return JsonResponse({"items": [serialize_associate(a) for a in rows], "page": page, "page_size": page_size,
             "total": total, "active": counts["Active"], "inactive": counts["Inactive"]})
@@ -308,7 +312,7 @@ def associate_search(request):
     query = request.GET.get("q", "").strip()[:80]
     db = database()
     try:
-        rows = db.scalars(select(Associate).where(Associate.name.ilike(f"%{query}%")).order_by(Associate.name).limit(20)).all() if query else []
+        rows = db.scalars(select(Associate).where(Associate.name.ilike(f"%{query}%")).order_by(Associate.joining_date.desc().nulls_last(), Associate.id.desc()).limit(20)).all() if query else []
         return JsonResponse([{"associate_id": a.associate_id, "name": a.name, "associate_no": a.associate_no,
                               "worker_id": a.associate_id, "worker_no": a.associate_no} for a in rows], safe=False)
     finally:
@@ -503,7 +507,7 @@ def gate_history(request):
             )
             stmt = stmt.where(GateTransaction.id.in_(inside_entries))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(GateTransaction.scan_timestamp.desc()).offset((page - 1) * size).limit(size)).all()
+        rows = db.scalars(stmt.order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc()).offset((page - 1) * size).limit(size)).all()
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_gate(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
@@ -519,7 +523,7 @@ def gate_report(request):
     db = database()
     try:
         target = date.fromisoformat(request.GET["report_date"]) if request.GET.get("report_date") else today_local()
-        rows = list(db.scalars(select(GateTransaction).where(GateTransaction.event_date == target).order_by(GateTransaction.scan_timestamp.asc())))
+        rows = list(db.scalars(select(GateTransaction).where(GateTransaction.event_date == target).order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())))
         accepted = [row for row in rows if row.validation_result == "ACCEPTED"]
         latest_people_events = {}
         person_events = db.scalars(
@@ -598,12 +602,16 @@ def visitors(request):
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
         expire_stale_visitors(db)
         stmt = select(Visitor)
+        contact_no = re.sub(r"[\s()+-]", "", request.GET.get("contact_no", ""))[:15]
+        if contact_no:
+            stmt = stmt.where(Visitor.contact_no.ilike(f"%{contact_no}%"))
         if request.GET.get("name"):
             stmt = stmt.where(Visitor.name.ilike(f"%{request.GET['name'][:100]}%"))
-        if request.GET.get("status"):
-            stmt = stmt.where(Visitor.status == request.GET["status"])
+        status = request.GET.get("status", "Active")
+        if status:
+            stmt = stmt.where(Visitor.status == status)
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(Visitor.id.desc()).offset((page - 1) * size).limit(size)).all()
+        rows = db.scalars(stmt.order_by(Visitor.registration_timestamp.desc().nulls_last(), Visitor.id.desc()).offset((page - 1) * size).limit(size)).all()
         active = db.scalar(select(func.count()).select_from(Visitor).where(Visitor.status == "Active")) or 0
         inactive = db.scalar(select(func.count()).select_from(Visitor).where(Visitor.status == "Inactive")) or 0
         return JsonResponse({"items": [serialize_visitor(v) for v in rows], "page": page, "page_size": size,
@@ -723,7 +731,7 @@ def canteen_history(request):
         if request.GET.get("meal_type"):
             stmt = stmt.where(CanteenTransaction.meal_type == request.GET["meal_type"])
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(CanteenTransaction.scan_timestamp.desc()).offset((page - 1) * size).limit(size)).all()
+        rows = db.scalars(stmt.order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc()).offset((page - 1) * size).limit(size)).all()
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_canteen(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
@@ -739,7 +747,7 @@ def canteen_report(request):
     db = database()
     try:
         target = date.fromisoformat(request.GET["report_date"]) if request.GET.get("report_date") else today_local()
-        rows = list(db.scalars(select(CanteenTransaction).where(CanteenTransaction.business_date == target).order_by(CanteenTransaction.scan_timestamp.asc())))
+        rows = list(db.scalars(select(CanteenTransaction).where(CanteenTransaction.business_date == target).order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc())))
         accepted = [r for r in rows if r.scan_result == "ACCEPTED"]
         rejected = [r for r in rows if r.scan_result == "REJECTED"]
         person_details = _resolve_person_details(db, rows, "person_id")

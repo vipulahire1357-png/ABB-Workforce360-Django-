@@ -27,7 +27,7 @@ The editable PowerPoint contains a component architecture diagram and a UML doma
 - Manual exit support for associates (after 22:00 IST) and visitors (after 20:00 IST).
 - Record canteen scans with four meals per day: Breakfast (07:00–09:00), Lunch (11:00–14:00), Supper (15:00–18:00), Dinner (19:00–21:00) IST.
 - Each meal can be scanned only once per person per day; scans outside meal windows are rejected.
-- View dashboard counts and filter gate and canteen transaction reports by date, result, and meal type.
+- View dashboard counts and filter gate and canteen transactions by date, result, and meal type.
 - Generate associate and visitor identity-card PDFs with Workforce360 branding.
 - Apply operator roles: `ADMIN`, `GATE`, and `CANTEEN`.
 - Aadhaar numbers are encrypted at rest and never exposed in QR codes, logs, or frontend HTML.
@@ -156,9 +156,9 @@ The application validates required secrets, initializes missing tables, applies 
 
 | Role | Main access |
 | --- | --- |
-| `ADMIN` | Dashboard, associates, visitors, gate operations and reports, canteen operations and reports |
+| `ADMIN` | Dashboard, associates, visitors, gate operations and reports, canteen operations and transactions |
 | `GATE` | Associate lookup, visitor management, gate operations and gate reports |
-| `CANTEEN` | Associate lookup, canteen operations and canteen reports |
+| `CANTEEN` | Associate lookup, canteen operations and canteen transactions |
 
 State-changing requests use Django CSRF protection. Passwords are stored as Argon2 hashes. Aadhaar values are encrypted at rest when the encryption key is configured and are masked in list responses.
 

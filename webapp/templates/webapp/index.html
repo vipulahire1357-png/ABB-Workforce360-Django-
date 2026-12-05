@@ -45,9 +45,9 @@
     {% endif %}
 
     {% if operator.role == 'ADMIN' or operator.role == 'GATE' %}
-    <button class="navitem" data-page="gate">
+    <button class="navitem" data-page="gate-scanner">
       <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5C17.944 5.654 18 6.323 18 7c0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.677.056-1.346.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-      <span class="nav-text">Gate Management</span>
+      <span class="nav-text">Gate Scanner</span>
     </button>
     <button class="navitem" data-page="visitors">
       <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 2a1 1 0 00-1 1v1.323l-3.954 1.582-.816-.814a1 1 0 00-1.414 1.414l.707.707A1 1 0 003.83 7.92L4 8.06V14a2 2 0 002 2h8a2 2 0 002-2V8.06l.17-.14a1 1 0 00.307-.708l.707-.707a1 1 0 00-1.414-1.414l-.816.814L11 4.323V3a1 1 0 00-1-1zM7 8a1 1 0 012 0v2a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v2a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
@@ -64,9 +64,9 @@
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M7 3a1 1 0 000 2h6a1 1 0 100-2H7zM4 7a1 1 0 011-1h10a1 1 0 110 2H5a1 1 0 01-1-1zm-2 4a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2 2H4a2 2 0 01-2-2v-4z"/></svg>
       <span class="nav-text">Canteen Scanner</span>
     </button>
-    <button class="navitem" data-page="canteen-history">
+    <button class="navitem" data-page="canteen-transactions">
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M2 11a1 1 0 011-1h2a1 1 0 011 1v5a1 1 0 01-1 1H3a1 1 0 01-1-1v-5zm6-4a1 1 0 011-1h2a1 1 0 011 1v9a1 1 0 01-1 1H9a1 1 0 01-1-1V7zm6-3a1 1 0 011-1h2a1 1 0 011 1v12a1 1 0 01-1 1h-2a1 1 0 01-1-1V4z"/></svg>
-      <span class="nav-text">Canteen Reports</span>
+      <span class="nav-text">Canteen Transactions</span>
     </button>
     {% endif %}
 
@@ -245,10 +245,10 @@
             <div class="filter-group">
               <div class="search-box">
                 <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
-                <input id="associate-search" placeholder="Search by associate name…" type="search">
+                <input id="associate-search" placeholder="Search by contact number…" type="search">
               </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="associate-filter-reset" type="button">Reset filters</button>
+
             <button class="btn btn-secondary btn-sm" data-refresh="associates">
               <svg viewBox="0 0 20 20" fill="currentColor" width="14" height="14"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
               Refresh
@@ -270,10 +270,10 @@
         </div>
       </section>
 
-      <section class="page" id="page-gate" hidden>
+      <section class="page" id="page-gate-scanner" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">Workforce360 · Gate Management</div>
+            <div class="eyebrow">Workforce360 · Gate Scanner</div>
             <h1 class="page-title">Gate Entry &amp; Exit</h1>
             <p class="page-subtitle">Scan an associate or visitor ID QR code.</p>
           </div>
@@ -394,15 +394,15 @@
             <div class="filter-group">
               <div class="search-box">
                 <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
-                <input id="visitor-search" placeholder="Search visitor name…" type="search">
+                <input id="visitor-search" placeholder="Search by contact number…" type="search">
               </div>
               <select class="filter-input" id="visitor-status">
                 <option value="">All statuses</option>
-                <option>Active</option>
+                <option value="Active" selected>Active</option>
                 <option>Inactive</option>
               </select>
             </div>
-            <button class="btn btn-secondary btn-sm" id="visitor-filter-reset" type="button">Reset filters</button>
+
             <button class="btn btn-secondary btn-sm" data-refresh="visitors">Refresh</button>
           </div>
           <div class="table-wrap">
@@ -508,22 +508,22 @@
           <div class="card feed-panel">
             <div class="feed-header">
               <h3><span class="pulse-dot"></span> Today's Scans</h3>
-              <button class="btn btn-secondary btn-xs" data-refresh="canteen-history">Refresh</button>
+              <button class="btn btn-secondary btn-xs" data-refresh="canteen-transactions">Refresh</button>
             </div>
             <div class="feed-list" id="canteen-recent"></div>
           </div>
         </div>
       </section>
 
-      <!-- =========== CANTEEN REPORTS =========== -->
-      <section class="page" id="page-canteen-history" hidden>
+      <!-- =========== CANTEEN TRANSACTIONS =========== -->
+      <section class="page" id="page-canteen-transactions" hidden>
         <div class="page-header">
           <div class="page-header-text">
-            <div class="eyebrow">Workforce360 · Canteen Reports</div>
+            <div class="eyebrow">Workforce360 · Canteen Transactions</div>
             <h1 class="page-title">Canteen Transactions</h1>
             <p class="page-subtitle">Daily scan totals and eligibility audit.</p>
           </div>
-          <button class="btn btn-secondary" data-refresh="canteen-history">
+          <button class="btn btn-secondary" data-refresh="canteen-transactions">
             <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
             Refresh
           </button>
@@ -562,7 +562,7 @@
                   <th>Meal</th><th>Gate Entry</th><th>Result</th><th>Reason</th>
                 </tr>
               </thead>
-              <tbody id="canteen-history-rows"></tbody>
+              <tbody id="canteen-transaction-rows"></tbody>
             </table>
           </div>
         </div>

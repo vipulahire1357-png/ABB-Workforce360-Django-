@@ -66,6 +66,22 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(response.json()["role"], "ADMIN")
         self.assertEqual(self.client.get("/api/summary").status_code, 200)
 
+    def test_canteen_transactions_page_label_and_navigation_key(self):
+        self.login("canteen-user", "canteen-password-long")
+        response = self.client.get("/")
+        self.assertContains(response, 'data-page="canteen-transactions"')
+        self.assertContains(response, 'id="page-canteen-transactions"')
+        self.assertContains(response, "Canteen Transactions")
+        self.assertNotContains(response, "Canteen Reports")
+
+    def test_gate_scanner_page_label_and_navigation_key(self):
+        self.login("gate-user", "gate-password-long")
+        response = self.client.get("/")
+        self.assertContains(response, 'data-page="gate-scanner"')
+        self.assertContains(response, 'id="page-gate-scanner"')
+        self.assertContains(response, "Gate Scanner")
+        self.assertNotContains(response, "Gate Management")
+
     def test_csrf_and_role_checks_are_enforced(self):
         self.client.get("/")
         denied = self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "bad"}), content_type="application/json")

@@ -617,11 +617,11 @@
   const breadcrumbs = {
     dashboard: "Workforce360 · Overview",
     associates: "Workforce360 · Associate Records",
-    gate: "Workforce360 · Gate Management",
+    "gate-scanner": "Workforce360 · Gate Scanner",
     visitors: "Workforce360 · Visitor Management",
     "gate-history": "Workforce360 · Gate Audit",
     canteen: "Workforce360 · Canteen",
-    "canteen-history": "Workforce360 · Canteen Reports",
+    "canteen-transactions": "Workforce360 · Canteen Transactions",
   };
 
   /* ---- Page Navigation ---- */
@@ -630,8 +630,8 @@
   const listPageSize = 25;
   const loaders = {
     dashboard: loadDashboard, associates: loadAssociates, visitors: loadVisitors,
-    "gate-history": loadGateHistory, "canteen-history": loadCanteenHistory,
-    gate: loadGateRecent, canteen: loadCanteenRecent,
+    "gate-history": loadGateHistory, "canteen-transactions": loadCanteenTransactions,
+    "gate-scanner": loadGateRecent, canteen: loadCanteenRecent,
   };
 
   const activeQrScanners = new Map();
@@ -669,17 +669,8 @@
   $("#associate-search")?.addEventListener("input", debounce(() => { associatePage = 1; loadAssociates(); }, 250));
   $("#visitor-search")?.addEventListener("input", debounce(() => { visitorPage = 1; loadVisitors(); }, 250));
   $("#visitor-status")?.addEventListener("change", () => { visitorPage = 1; loadVisitors(); });
-  $("#associate-filter-reset")?.addEventListener("click", () => {
-    $("#associate-search").value = "";
-    associatePage = 1;
-    loadAssociates();
-  });
-  $("#visitor-filter-reset")?.addEventListener("click", () => {
-    $("#visitor-search").value = "";
-    $("#visitor-status").value = "";
-    visitorPage = 1;
-    loadVisitors();
-  });
+
+
   $("#gate-filter-reset")?.addEventListener("click", () => {
     ["#gate-date", "#gate-result-filter", "#gate-event-filter", "#gate-type-filter", "#gate-presence-filter"]
       .forEach(selector => { $(selector).value = ""; });
@@ -688,17 +679,17 @@
   $("#canteen-filter-reset")?.addEventListener("click", () => {
     ["#canteen-date", "#canteen-result-filter", "#canteen-type-filter", "#canteen-meal-filter"]
       .forEach(selector => { const el = $(selector); if (el) el.value = ""; });
-    loadCanteenHistory();
+    loadCanteenTransactions();
   });
   $("#gate-date")?.addEventListener("change", loadGateHistory);
   $("#gate-result-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-event-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-type-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-presence-filter")?.addEventListener("change", loadGateHistory);
-  $("#canteen-date")?.addEventListener("change", loadCanteenHistory);
-  $("#canteen-result-filter")?.addEventListener("change", loadCanteenHistory);
-  $("#canteen-type-filter")?.addEventListener("change", loadCanteenHistory);
-  $("#canteen-meal-filter")?.addEventListener("change", loadCanteenHistory);
+  $("#canteen-date")?.addEventListener("change", loadCanteenTransactions);
+  $("#canteen-result-filter")?.addEventListener("change", loadCanteenTransactions);
+  $("#canteen-type-filter")?.addEventListener("change", loadCanteenTransactions);
+  $("#canteen-meal-filter")?.addEventListener("change", loadCanteenTransactions);
 
   /* ---- Manual Exit Button ---- */
   $("#manual-exit-btn")?.addEventListener("click", () => {
@@ -861,7 +852,7 @@
     try {
       const q = new URLSearchParams({ page: String(associatePage), page_size: String(listPageSize) });
       const term = $("#associate-search")?.value.trim();
-      if (term) q.set("name", term);
+      if (term) q.set("contact_no", term);
       const data = await api(`/api/associates?${q}`);
       $("#associate-total").textContent = data.total;
       $("#associate-active").textContent = data.active;
@@ -1014,13 +1005,22 @@
     });
   }
 
+  function compareTransactionRowsNewestFirst(a, b) {
+    const aTime = Date.parse(a.scan_timestamp || "");
+    const bTime = Date.parse(b.scan_timestamp || "");
+    const aHasTime = Number.isFinite(aTime), bHasTime = Number.isFinite(bTime);
+    if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+    if (aHasTime && aTime !== bTime) return bTime - aTime;
+    const idOrder = (Number(b.id) || 0) - (Number(a.id) || 0);
+    return idOrder || a.source.localeCompare(b.source);
+  }
   function renderDashboardRecentActivity(gateRows, canteenRows) {
     const body = $("#dashboard-recent-rows");
     if (!body) return;
     const activity = [
       ...gateRows.map(row => ({ ...row, source: "gate" })),
       ...canteenRows.map(row => ({ ...row, source: "canteen" })),
-    ].sort((a, b) => new Date(b.scan_timestamp) - new Date(a.scan_timestamp)).slice(0, 5);
+    ].sort(compareTransactionRowsNewestFirst).slice(0, 5);
     body.replaceChildren();
     if (!activity.length) {
       const tr = document.createElement("tr"), td = document.createElement("td");
@@ -1131,9 +1131,10 @@
   async function loadVisitors() {
     try {
       const q = new URLSearchParams({ page: String(visitorPage), page_size: String(listPageSize) });
-      const n = $("#visitor-search")?.value.trim(), s = $("#visitor-status")?.value;
-      if (n) q.set("name", n);
-      if (s) q.set("status", s);
+      const contact = $("#visitor-search")?.value.trim();
+      const status = $("#visitor-status")?.value ?? "Active";
+      if (contact) q.set("contact_no", contact);
+      q.set("status", status);
       const data = await api(`/api/visitors?${q}`);
       const counts = $("#visitor-counts");
       if (counts) {
@@ -1215,7 +1216,7 @@
     } catch (e) { notice(e.message, true); }
   }
 
-  async function loadCanteenHistory() {
+  async function loadCanteenTransactions() {
     try {
       const q = new URLSearchParams({ page: "1", page_size: "100" });
       const dateVal = $("#canteen-date")?.value;
@@ -1227,7 +1228,7 @@
       if (personType) q.set("person_type", personType);
       if (mealType) q.set("meal_type", mealType);
       const data = await api(`/api/canteen/transactions?${q}`);
-      renderCanteenTableRows("#canteen-history-rows", data.items);
+      renderCanteenTableRows("#canteen-transaction-rows", data.items);
       const day = await api(`/api/canteen/report${dateVal ? `?report_date=${encodeURIComponent(dateVal)}` : ""}`);
       const counts = $("#canteen-counts");
       if (counts) {
@@ -1340,7 +1341,11 @@
 
   /* ---- Initial page ---- */
   let initial = "dashboard";
-  try { initial = sessionStorage.getItem("wf-page") || initial; } catch {}
+  try {
+    initial = sessionStorage.getItem("wf-page") || initial;
+    if (initial === "canteen-history") initial = "canteen-transactions";
+    if (initial === "gate") initial = "gate-scanner";
+  } catch {}
   if (!$(`#page-${initial}`) || !$(`.navitem[data-page="${initial}"]`))
     initial = $$(".navitem")[0]?.dataset.page || "dashboard";
   openPage(initial);
