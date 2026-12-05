@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Workforce 360 backup schedule
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=workforce360-backup.service
+
+[Install]
+WantedBy=timers.target

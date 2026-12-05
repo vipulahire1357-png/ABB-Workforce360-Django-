@@ -1,0 +1,16 @@
+[Unit]
+Description=Create a verified Workforce 360 backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=workforce360
+Group=workforce360
+WorkingDirectory=/srv/workforce360
+EnvironmentFile=/etc/workforce360/workforce360.env
+ExecStart=/srv/workforce360/.venv/bin/python -m backend.backup
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/srv/workforce360/data /mnt/workforce360-backups

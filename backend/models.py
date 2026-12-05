@@ -11,6 +11,7 @@ class Associate(Base):
     __table_args__ = (
         CheckConstraint("status IN ('Active','Inactive')", name="ck_worker_status"),
         Index("ix_workers_name", "name"),
+        Index("ix_workers_joining_date_id", "joining_date", "id"),
         UniqueConstraint("contact_no", name="uq_associate_contact"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -51,12 +52,26 @@ class Admin(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="ADMIN")
 
 
+class LoginAttempt(Base):
+    """Hashed login buckets for short-lived abuse throttling; no username/IP is stored."""
+    __tablename__ = "auth_login_attempts"
+    __table_args__ = (
+        Index("ix_auth_login_attempts_blocked_until", "blocked_until"),
+        Index("ix_auth_login_attempts_window_started", "window_started_at"),
+    )
+    bucket_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Visitor(Base):
     __tablename__ = "visitors"
     __table_args__ = (
         CheckConstraint("status IN ('Active','Inactive')", name="ck_visitor_status"),
         Index("ix_visitors_name", "name"),
         Index("ix_visitors_status", "status"),
+        Index("ix_visitors_status_registration_id", "status", "registration_timestamp", "id"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     visitor_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
@@ -82,6 +97,7 @@ class GateTransaction(Base):
     __table_args__ = (
         Index("ix_gate_person_date", "person_id", "event_date"),
         Index("ix_gate_event_date", "event_date"),
+        Index("ix_gate_event_scan_id", "event_date", "scan_timestamp", "id"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
@@ -101,6 +117,7 @@ class CanteenTransaction(Base):
     __table_args__ = (
         Index("ix_canteen_worker_date", "worker_id", "business_date"),
         Index("ix_canteen_business_date", "business_date"),
+        Index("ix_canteen_business_scan_id", "business_date", "scan_timestamp", "id"),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # Legacy column name retained for existing SQLite databases; stores either an associate or visitor ID.

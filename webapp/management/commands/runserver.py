@@ -1,5 +1,4 @@
-"""Run Django locally after validating secrets and preserving/initializing legacy tables."""
-from django.conf import settings
+"""Run Django locally after validating secrets and applying Alembic migrations."""
 from django.core.management.base import CommandError
 from django.contrib.staticfiles.management.commands.runserver import Command as StaticRunserver
 
@@ -26,9 +25,13 @@ class Command(StaticRunserver):
         from backend.config import settings as app_settings
         from backend.db import init_db
         try:
+            if app_settings.is_production:
+                raise CommandError("Django runserver is disabled in production; use `python -m backend.server`.")
             app_settings.validate_secrets()
-            init_db()  # create missing tables and apply only the existing additive SQLite fixes
-        except Exception as error:
-            raise CommandError(f"Workforce360 startup validation failed: {error}") from error
+            init_db()  # apply versioned migrations for local development
+        except Exception:
+            if app_settings.is_production:
+                raise
+            raise CommandError("Workforce360 startup validation failed; check configuration and migration status") from None
         options["addrport"] = local_addrport(options.get("addrport"))
         return super().inner_run(*args, **options)

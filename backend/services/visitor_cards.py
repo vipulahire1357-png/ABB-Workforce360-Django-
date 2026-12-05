@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from reportlab.lib.colors import HexColor, white
+from reportlab.lib.colors import HexColor
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas
@@ -14,9 +14,9 @@ from reportlab.lib.utils import ImageReader
 
 from backend.config import settings
 from backend.services.cards import (
-    W, H, RED, NAVY, MUTED,
+    W, H, NAVY, MUTED,
     _font_names, _fit_lines, _draw_lines_centered,
-    _draw_logo, _draw_header, _draw_card_base, _format_contact, _draw_qr_code,
+    _draw_header, _draw_card_base, _format_contact, _draw_qr_code,
     CardAssetError,
 )
 
@@ -67,7 +67,7 @@ def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> N
         c.drawCentredString(photo_x + photo_w / 2, photo_y + photo_h / 2 - 2, "VISITOR")
 
     # Name
-    identity_x, identity_w = 4 * mm, W - 8 * mm
+    identity_w = W - 8 * mm
     c.setFillColor(NAVY)
     name_y, name_leading = photo_y - 3.8 * mm, 3.0 * mm
     name_lines, name_size = _fit_lines(str(visitor.name).upper(), bold, 8.2, 5.8, identity_w, 2)

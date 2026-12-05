@@ -111,8 +111,19 @@ The configuration uses:
 - `WIR_LOGO_PATH`: Workforce360 logo used by generated cards
 - `WIR_SITE_TIMEZONE`: site timezone; defaults to `Asia/Kolkata`
 - `WIR_COOKIE_SECURE`: enable secure cookies when HTTPS is configured
+- `WIR_ENVIRONMENT`: set to `production` to require secure production configuration; defaults to `development`
+- `WIR_DEBUG`: optional explicit debug toggle; production rejects `true`
+- `WIR_ALLOWED_HOSTS`: comma-separated production host names (required in production)
+- `WIR_CSRF_TRUSTED_ORIGINS`: comma-separated trusted origins with schemes, such as `https://workforce.example.com`
+- `WIR_HSTS_SECONDS`: production HSTS lifetime; defaults to one year
+- `WIR_HSTS_INCLUDE_SUBDOMAINS`: defaults to `false`; enable only after confirming all subdomains use HTTPS
+- `WIR_SECURE_PROXY_SSL_HEADER`: enable only behind a trusted proxy that strips client-supplied forwarded headers
+- `WIR_BACKUP_DIR`: restricted off-host/separate-volume backup destination; required by `python -m backend.backup`
+- `WIR_BACKUP_RETENTION_DAYS`: age-based archive retention; defaults to 30 days
 
 Paths can be relative to the repository root or absolute. Keep the database and uploads in persistent storage. Never commit `.env`, `secrets.md`, database files, or real photos.
+
+Production startup fails when required secrets (including the Aadhaar encryption key), allowed hosts, secure cookies, or HTTPS settings are missing or unsafe. Secure session and CSRF cookies, SSL redirects, content-type protection, and HSTS are enabled in production. HSTS applies to subdomains only when `WIR_HSTS_INCLUDE_SUBDOMAINS=true` is explicitly confirmed. Do not enable the proxy header option unless the reverse proxy is trusted and configured accordingly.
 
 ### Create an operator account
 
@@ -156,9 +167,9 @@ The application validates required secrets, initializes missing tables, applies 
 
 | Role | Main access |
 | --- | --- |
-| `ADMIN` | Dashboard, associates, visitors, gate operations and reports, canteen operations and transactions |
-| `GATE` | Associate lookup, visitor management, gate operations and gate reports |
-| `CANTEEN` | Associate lookup, canteen operations and canteen transactions |
+| `ADMIN` | Dashboard, associate management and cards, visitors, gate operations and reports, canteen operations and transactions |
+| `GATE` | Visitor management, gate operations and reports; associate scan results expose only the fields needed by that workflow |
+| `CANTEEN` | Canteen operations and transactions; associate scan results expose only the fields needed by that workflow |
 
 State-changing requests use Django CSRF protection. Passwords are stored as Argon2 hashes. Aadhaar values are encrypted at rest when the encryption key is configured and are masked in list responses.
 
@@ -172,10 +183,11 @@ All paths are relative to the local server root. Protected routes require an aut
 | `POST /api/auth/login` | Start an operator session | Public |
 | `GET /api/auth/me`, `POST /api/auth/logout` | Read or end the session | Signed-in |
 | `GET /api/summary` | Associate counts | All roles |
-| `GET/POST /api/associates` | Search/list or register associates | All roles |
-| `GET /api/associates/search`, `GET /api/associates/{id}` | Associate lookup and details | All roles |
-| `PATCH /api/associates/{id}/status` | Update associate status | All roles |
-| `GET /api/associates/{id}/photo`, `GET /api/associates/{id}/id-card` | Associate photo or PDF card | All roles |
+| `GET/POST /api/associates` | List or register associates | `ADMIN` |
+| `GET /api/associates/search`, `GET /api/associates/{id}` | Minimal associate lookup; details are role-filtered | All roles |
+| `POST/PATCH /api/associates/{id}/status` | Update associate status | `ADMIN` |
+| `GET /api/associates/{id}/photo` | Photo used in authorized scan/history workflows | All roles |
+| `GET /api/associates/{id}/id-card` | Associate ID card containing personal information | `ADMIN` |
 | `POST /api/gate/scan`, `GET /api/gate/transactions`, `GET /api/gate/report` | Gate scans and reports | `ADMIN`, `GATE` |
 | `POST /api/gate/manual-exit` | Manual exit (time-restricted) | `ADMIN`, `GATE` |
 | `GET/POST /api/visitors`, `GET /api/visitors/{id}` | Visitor registration and lookup | `ADMIN`, `GATE` |
@@ -234,7 +246,45 @@ Tests use isolated databases and temporary files. They should not use the local 
 
 ## Data and backups
 
-The default database is `data/wir.sqlite3`; uploaded associate and visitor photos are stored under `data/uploads/`. Stop the application before copying the SQLite database and photo folders. Back up `.env` securely alongside the data because its secrets are required to preserve existing associate IDs and decrypt stored Aadhaar values. Do not reset or delete the existing database as a setup step.
+The default database is `data/wir.sqlite3`; uploaded associate and visitor photos are stored under `data/uploads/`. Set `WIR_BACKUP_DIR` to a restricted off-host mount or separate backup volume and run:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.backup
+```
+
+The utility uses SQLite's online backup API, archives associate and visitor photos, verifies per-file hashes, archive CRC, and database integrity, and prunes archives older than `WIR_BACKUP_RETENTION_DAYS` (30 days by default). POSIX archive files are owner-only. Backups contain personal data: configure the destination as a separate off-host share or volume with restricted service-account access and storage encryption. Store `.env` securely in a separate secrets store because its keys preserve generated IDs and decrypt Aadhaar. Do not reset or delete the existing database as a setup step.
+
+For a recovery rehearsal, run `python -m backend.migrations.cli restore --archive <archive.zip> --target <new-empty-folder>`. This verifies the archive and restores into a new isolated directory without overwriting live data. Point a stopped recovery instance at the restored database and upload directories, then exercise login and the primary scan workflows. To roll back an application release, stop the service and point it to the verified pre-upgrade backup copy; never test restoration over the live database. Migration `0002` has a reversible index downgrade. Migration `0001` adopts and adds compatibility fields to a legacy schema, so the supported rollback for it is restoration from the pre-upgrade backup rather than destructive schema reversal.
+
+Before running the first migration on a production copy, create and verify a backup. Apply upgrades explicitly with `python -m backend.migrations.cli upgrade` and verify with `python -m backend.migrations.cli check`. Production startup checks the migration revision and fails if it is behind; it does not apply migrations automatically.
+
+### Scheduled backups
+
+- Linux: install `deploy/systemd/workforce360-backup.service` and `workforce360-backup.timer` after changing the service account, project directory, and backup mount. Set `WIR_BACKUP_DIR` in the root-readable environment file to the mounted off-host location; enable and inspect the timer with `systemctl enable --now workforce360-backup.timer` and `systemctl list-timers`.
+- Windows: run `deploy/windows/install-backup-task.ps1` with the project path, off-host UNC path, and a dedicated service account. The installer prompts for the task account credentials and schedules a daily 02:00 run. Configure restricted share ACLs and SMB/storage encryption on the backup host before enabling it.
+- Run the scheduled task once, verify the archive appears on the destination, then complete a restore drill using the isolated restore command above. Repeat restore drills on a documented cadence.
+
+## Production deployment checklist
+
+- Set `WIR_ENVIRONMENT=production`, strong unique session/associate secrets, `WIR_COOKIE_SECURE=true`, and the correct allowed hosts.
+- Set CSRF trusted origins for cross-origin deployments; keep the list empty for a same-origin deployment.
+- Run `python manage.py collectstatic --noinput`; serve the resulting `staticfiles/` directory from the reverse proxy.
+- Use Waitress with `python -m backend.server --host 127.0.0.1 --port 8000`, behind the supplied Nginx example. Do not expose Django's development server or Waitress directly to the internet.
+- Serve behind HTTPS. The proxy must preserve the host, set `X-Forwarded-Proto` itself, and block direct access to Waitress. Set `WIR_SECURE_PROXY_SSL_HEADER=true` only with that trusted proxy configuration.
+- Keep the SQLite database and uploaded photographs on persistent storage with access restricted to the application service account.
+- Configure the supplied backup scheduler only after the off-host destination, service-account access, and encryption have been verified. A backup stored beside the live database does not protect against host or disk loss.
+- Periodically restore a backup into an isolated environment and verify database integrity, photos, authentication, and primary scan workflows.
+- Send structured stdout logs to the organization's log collector and configure external monitoring to poll `/api/health` and alert on service or scheduled-backup failures. Logs avoid passwords, Aadhaar values, and contact details.
+- After DNS and certificates are active, run `python scripts/verify_deployment.py --http-url http://<host> --https-url https://<host>` from a trusted network.
+- Before release, run the Django system check and test suite against an isolated test database.
+
+## Known production-hardening limitations
+
+- Versioned Alembic revisions now adopt existing databases and add reversible listing indexes. The legacy baseline itself is intentionally rolled back by restoring its verified pre-upgrade backup; destructive downgrade is not supported.
+- Backup verification, retention, isolated restore, and Linux/Windows scheduling templates are implemented. The production host still must provide the off-host destination, ACLs/encryption, service credentials, run the schedule, and rehearse recovery.
+- Playwright browser tests cover admin login, contact search, active visitor filtering, gate scan, transaction history navigation, and role-specific menus. Broader manual verification across real cameras, hardware scanners, and each organization's data remains needed.
+- Lint and focused format checks are in CI. A synthetic 100,000-row query benchmark validates the new indexes, but workload-specific capacity and concurrency measurements still need the target production workload.
+- Nginx/Waitress configuration and a public HTTPS verification script are provided. Real DNS, certificate, proxy, external monitoring, and alert delivery must be verified in the target environment.
 
 ## Troubleshooting
 
@@ -271,29 +321,10 @@ If a package has a corrupted `RECORD` file (e.g., `Cannot uninstall ... no RECOR
 
 ### Database migration
 
-On startup, the application automatically:
-- Creates missing tables (`workers`, `gate_transactions`, `canteen_transactions`, `visitors`, `sequences`, `admins`)
-- Adds missing columns (`remark`, `meal_type`, `person_name`, `qr_code`)
-- Migrates `person_type` values from `WORKER` to `ASSOCIATE`
-- Renames sequences from legacy names
+For production, back up first, run `python -m backend.migrations.cli upgrade`, and confirm `python -m backend.migrations.cli check`. The app fails closed if the schema revision is outdated. For rollback of the legacy baseline, restore the verified backup to a new directory and repoint the service; do not downgrade by dropping tables or columns.
 
-No manual migration steps are required. Keep a backup of `data/wir.sqlite3` before major upgrades.
+## Operational notes
 
-## Production checklist
-
-- [ ] Set `DEBUG = False` in `workforce360/settings.py`
-- [ ] Add your domain to `ALLOWED_HOSTS` in `workforce360/settings.py`
-- [ ] Set `WIR_COOKIE_SECURE=true` in `.env` (requires HTTPS)
-- [ ] Generate strong unique values (≥32 bytes) for `WIR_SESSION_SECRET` and `WIR_ASSOCIATE_ID_SECRET`
-- [ ] Generate and set a Fernet key for `WIR_AADHAAR_ENCRYPTION_KEY`
-- [ ] Serve with Gunicorn/Waitress behind Nginx or Apache with TLS
-- [ ] Set up regular backups of `data/wir.sqlite3`, `data/uploads/`, and `.env`
-- [ ] Restrict file permissions on `.env` and `secrets.md`
-- [ ] Review and update operator passwords to production-strength values
-
-## Known limits
-
-- SQLite is single-writer; high-concurrency deployments should consider PostgreSQL
-- Django `DEBUG` is enabled by default (development mode) — disable for production
-- The custom `runserver` command rejects non-loopback bind addresses; use a WSGI server for network access
-- No Docker or container setup is provided — deploy natively or create your own Dockerfile
+- SQLite has one active writer at a time. The included benchmark is a query/index check, not a concurrency capacity test; use the target workload before choosing a database migration.
+- Store `.env` and the Aadhaar encryption key in the organization's secrets manager, separate from database backups.
+- The custom Django `runserver` command is development-only and is disabled in production. Use the Waitress WSGI command behind the configured reverse proxy.

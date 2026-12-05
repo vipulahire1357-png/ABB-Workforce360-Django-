@@ -21,9 +21,6 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
     expiration = now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
     # Check for duplicate Aadhaar among active visitors
-    from backend.services.identity import encrypt_aadhaar as _enc
-    normalized_aadhaar = aadhaar_no.strip().replace(" ", "")
-
     # Check duplicate contact
     existing_contact = db.scalar(
         select(Visitor).where(Visitor.contact_no == contact_no, Visitor.status == "Active")

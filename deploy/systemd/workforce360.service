@@ -1,0 +1,23 @@
+[Unit]
+Description=Workforce 360 application server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=workforce360
+Group=workforce360
+WorkingDirectory=/srv/workforce360
+EnvironmentFile=/etc/workforce360/workforce360.env
+ExecStartPre=/srv/workforce360/.venv/bin/python -m backend.migrations.cli check
+ExecStart=/srv/workforce360/.venv/bin/python -m backend.server --host 127.0.0.1 --port 8000 --threads 8
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/srv/workforce360/data
+
+[Install]
+WantedBy=multi-user.target

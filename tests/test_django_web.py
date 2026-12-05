@@ -1,6 +1,5 @@
 """Django adapter tests use an isolated in-memory domain database."""
 import json
-import unittest
 from datetime import timedelta
 from unittest.mock import patch
 import os
@@ -15,8 +14,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from backend import db as dbmod
-from backend.models import Base, Admin, Associate, Worker, Visitor, GateTransaction, CanteenTransaction, Sequence
-from backend.services.identity import new_associate_id, new_worker_id, encrypt_aadhaar
+from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt
+from backend.services.identity import encrypt_aadhaar
 from backend.services.timezone import now_local
 from datetime import date
 
@@ -45,7 +44,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
         with dbmod.SessionLocal() as db:
             db.query(Admin).delete()
             db.query(Associate).delete()
-            db.query(Visitor).delete(); db.query(GateTransaction).delete(); db.query(CanteenTransaction).delete(); db.query(Sequence).delete()
+            db.query(Visitor).delete(); db.query(GateTransaction).delete(); db.query(CanteenTransaction).delete(); db.query(Sequence).delete(); db.query(LoginAttempt).delete()
             db.add(Admin(username="test-admin", password_hash=PasswordHasher().hash("test-password-long"), role="ADMIN"))
             db.add(Admin(username="gate-user", password_hash=PasswordHasher().hash("gate-password-long"), role="GATE"))
             db.add(Admin(username="canteen-user", password_hash=PasswordHasher().hash("canteen-password-long"), role="CANTEEN"))
@@ -54,6 +53,19 @@ class DjangoWebAdapterTests(SimpleTestCase):
     def csrf_token(self):
         self.client.get("/")
         return self.client.cookies["csrftoken"].value
+
+    def test_health_returns_non_sensitive_unavailable_on_database_failure(self):
+        class FailingDatabase:
+            def execute(self, _statement):
+                raise RuntimeError("private database details")
+
+            def close(self):
+                pass
+
+        with patch("webapp.views.database", return_value=FailingDatabase()):
+            response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
 
     def login(self, username="test-admin", password="test-password-long"):
         token = self.csrf_token()
@@ -65,6 +77,63 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["role"], "ADMIN")
         self.assertEqual(self.client.get("/api/summary").status_code, 200)
+
+    def test_login_throttle_applies_a_short_cooldown_after_repeated_failures(self):
+        from backend.services.login_throttle import USER_FAILURE_LIMIT
+        token = self.csrf_token()
+        for attempt in range(USER_FAILURE_LIMIT):
+            response = self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "wrong-password"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 429)
+        self.assertGreater(int(response["Retry-After"]), 0)
+        self.assertEqual(self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "test-password-long"}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=token).status_code, 429)
+
+    def test_login_throttle_also_limits_credential_stuffing_from_one_source(self):
+        from backend.services.login_throttle import SOURCE_FAILURE_LIMIT, record_failure
+        retry_after = 0
+        for index in range(SOURCE_FAILURE_LIMIT):
+            retry_after = record_failure(f"unknown-account-{index}", "192.0.2.50")
+        self.assertGreater(retry_after, 0)
+
+    def test_associate_management_writes_and_full_listing_are_admin_only(self):
+        associate_id = self.add_associate()
+        self.login("gate-user", "gate-password-long")
+        self.assertEqual(self.client.get("/api/associates").status_code, 403)
+        self.assertEqual(self.client.post("/api/associates", data={}, HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/associates/{associate_id}/status", data=json.dumps({"status":"Inactive"}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/associates/{associate_id}/id-card").status_code, 403)
+        detail = self.client.get(f"/api/associates/{associate_id}")
+        self.assertEqual(detail.status_code, 200)
+        for field in ("contact_no", "emergency_contact", "aadhaar_masked", "photo_url"):
+            self.assertNotIn(field, detail.json())
+        self.login()
+        full_detail = self.client.get(f"/api/associates/{associate_id}")
+        self.assertIn("contact_no", full_detail.json())
+        self.assertIn("aadhaar_masked", full_detail.json())
+
+    def test_production_configuration_fails_closed_and_enables_secure_flags(self):
+        from backend.config import Settings
+        missing_hosts = Settings(_env_file=None, environment="production", session_secret="s" * 48,
+            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            cookie_secure=True)
+        with self.assertRaisesRegex(RuntimeError, "WIR_ALLOWED_HOSTS"):
+            missing_hosts.validate_production()
+        production = Settings(_env_file=None, environment="production", session_secret="s" * 48,
+            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            cookie_secure=True, allowed_hosts="workforce.example.test")
+        production.validate_production()
+        invalid_cookie = Settings(_env_file=None, environment="production", session_secret="s" * 48,
+            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            allowed_hosts="workforce.example.test", cookie_secure=False)
+        with self.assertRaisesRegex(RuntimeError, "WIR_COOKIE_SECURE"):
+            invalid_cookie.validate_production()
+        invalid_origin = Settings(_env_file=None, environment="production", session_secret="s" * 48,
+            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            cookie_secure=True, allowed_hosts="workforce.example.test", csrf_trusted_origins="http://workforce.example.test")
+        with self.assertRaisesRegex(RuntimeError, "HTTPS origins"):
+            invalid_origin.validate_production()
 
     def test_canteen_transactions_page_label_and_navigation_key(self):
         self.login("canteen-user", "canteen-password-long")
@@ -89,6 +158,27 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.login("gate-user", "gate-password-long")
         self.assertEqual(self.client.get("/api/canteen/transactions").status_code, 403)
         self.assertEqual(self.client.get("/api/gate/transactions").status_code, 200)
+
+    def test_read_route_role_matrix(self):
+        route_roles = {
+            "/api/summary": {"ADMIN", "GATE", "CANTEEN"},
+            "/api/associates": {"ADMIN"},
+            "/api/visitors": {"ADMIN", "GATE"},
+            "/api/gate/transactions": {"ADMIN", "GATE"},
+            "/api/gate/report": {"ADMIN", "GATE"},
+            "/api/canteen/transactions": {"ADMIN", "CANTEEN"},
+            "/api/canteen/report": {"ADMIN", "CANTEEN"},
+        }
+        credentials = {
+            "ADMIN": ("test-admin", "test-password-long"),
+            "GATE": ("gate-user", "gate-password-long"),
+            "CANTEEN": ("canteen-user", "canteen-password-long"),
+        }
+        for role, (username, password) in credentials.items():
+            self.login(username, password)
+            for route, allowed in route_roles.items():
+                response = self.client.get(route)
+                self.assertEqual(response.status_code, 200 if role in allowed else 403, f"{role} access to {route}")
 
     def add_associate(self, status="Active"):
         app_settings = __import__("backend.config", fromlist=["settings"]).settings
@@ -242,6 +332,59 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertIn("associate_no", detail.json())
 
+    def test_associate_contact_search_uses_joining_date_order_and_pagination(self):
+        with dbmod.SessionLocal() as db:
+            for suffix, joined in (("1", date(2026, 1, 1)), ("2", date(2026, 4, 1)), ("3", date(2026, 2, 1))):
+                db.add(Associate(associate_no=f"WF-A-S{suffix}", associate_id=f"WFQ-SORT{suffix}", name=f"Associate {suffix}",
+                    contractor_name="Test Contractor", joining_date=joined, contact_no=f"98765432{suffix}0",
+                    emergency_contact="9876543219", aadhaar_last4="9012", photo_path="missing.jpg", status="Active"))
+            db.commit()
+        self.login()
+        first = self.client.get("/api/associates?contact_no=98765432&page=1&page_size=2")
+        second = self.client.get("/api/associates?contact_no=98765432&page=2&page_size=2")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["total"], 3)
+        self.assertEqual([row["joining_date"] for row in first.json()["items"]], ["2026-04-01", "2026-02-01"])
+        self.assertEqual(len(second.json()["items"]), 1)
+        self.assertEqual(second.json()["items"][0]["joining_date"], "2026-01-01")
+
+    def test_visitors_default_to_active_and_contact_search_paginates_by_registration_time(self):
+        now = now_local()
+        with dbmod.SessionLocal() as db:
+            for suffix, registered, status in (("1", now - timedelta(days=2), "Active"),
+                                                ("2", now, "Active"),
+                                                ("3", now - timedelta(days=1), "Inactive")):
+                db.add(Visitor(visitor_no=f"V-S{suffix}", visitor_id=f"WFV-SORT{suffix}", name=f"Visitor {suffix}",
+                    company_name="Example", location="Site", host="Host", purpose="Visit", contact_no=f"98765432{suffix}1",
+                    aadhaar_last4="9012", registration_timestamp=registered, expiration_timestamp=now + timedelta(days=1),
+                    status=status))
+            db.commit()
+        self.login("gate-user", "gate-password-long")
+        first = self.client.get("/api/visitors?contact_no=98765432&page=1&page_size=1")
+        second = self.client.get("/api/visitors?contact_no=98765432&page=2&page_size=1")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["total"], 2)
+        self.assertEqual(first.json()["items"][0]["visitor_id"], "WFV-SORT2")
+        self.assertEqual(second.json()["items"][0]["visitor_id"], "WFV-SORT1")
+        self.assertTrue(all(item["status"] == "Active" for item in first.json()["items"] + second.json()["items"]))
+
+    def test_gate_and_canteen_histories_sort_by_scan_timestamp_across_pages(self):
+        now = now_local()
+        with dbmod.SessionLocal() as db:
+            for index, scanned in ((1, now - timedelta(minutes=5)), (2, now)):
+                db.add(GateTransaction(event_date=now.date(), scan_timestamp=scanned, person_id=f"WFQ-H{index}",
+                    person_type="ASSOCIATE", event_type="ENTRY", qr_code_scanned=f"WFQ-H{index}",
+                    validation_result="ACCEPTED"))
+                db.add(CanteenTransaction(person_id=f"WFQ-C{index}", person_type="ASSOCIATE", business_date=now.date(),
+                    scan_timestamp=scanned, scan_result="ACCEPTED"))
+            db.commit()
+        self.login("gate-user", "gate-password-long")
+        gate = self.client.get("/api/gate/transactions?page=1&page_size=1")
+        self.assertEqual(gate.json()["items"][0]["person_id"], "WFQ-H2")
+        self.login("canteen-user", "canteen-password-long")
+        canteen = self.client.get("/api/canteen/transactions?page=1&page_size=1")
+        self.assertEqual(canteen.json()["items"][0]["person_id"], "WFQ-C2")
+
     def test_development_server_is_loopback_only_and_accepts_an_alternate_port(self):
         from django.core.management.base import CommandError
         from webapp.management.commands.runserver import local_addrport
@@ -287,4 +430,34 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.assertEqual(changed.status_code,200); self.assertEqual(changed.json()["status"],"Inactive")
         finally:
             app_settings.aadhaar_encryption_key, app_settings.worker_id_secret, app_settings.upload_dir = original_key, original_secret, original_upload
+            tmp.cleanup()
+
+    def test_associate_registration_fails_closed_when_aadhaar_duplicate_check_cannot_decrypt(self):
+        from backend.config import settings as app_settings
+        from cryptography.fernet import Fernet
+        from PIL import Image
+        import io, tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.add_associate()
+        self.login()
+        original_key, original_upload = app_settings.aadhaar_encryption_key, app_settings.upload_dir
+        tmp = tempfile.TemporaryDirectory()
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        app_settings.upload_dir = __import__("pathlib").Path(tmp.name)
+        with dbmod.SessionLocal() as db:
+            db.query(Associate).filter_by(associate_id="WFQ-TEST00000000000001").one().aadhaar_encrypted = "unreadable-ciphertext"
+            db.add(Sequence(name="associate_no", value=1))
+            db.commit()
+        image = io.BytesIO(); Image.new("RGB", (100, 140), (40, 60, 80)).save(image, "JPEG")
+        try:
+            response = self.client.post("/api/associates", data={"name":"Potential Duplicate", "contractor_name":"Test Contractor",
+                "joining_date":"2026-01-03", "contact_no":"9876543212", "emergency_contact":"9876543213",
+                "aadhaar_no":"000000009012", "photo":SimpleUploadedFile("photo.jpg", image.getvalue(), content_type="image/jpeg")},
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            self.assertEqual(response.status_code, 503)
+            with dbmod.SessionLocal() as db:
+                self.assertEqual(db.query(Associate).count(), 1)
+        finally:
+            app_settings.aadhaar_encryption_key, app_settings.upload_dir = original_key, original_upload
             tmp.cleanup()

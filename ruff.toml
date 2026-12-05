@@ -1,0 +1,9 @@
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E401", "E701", "E702"]
+
+[lint.per-file-ignores]
+"tests/test_django_web.py" = ["E402"]

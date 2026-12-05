@@ -4,13 +4,14 @@ The existing SQLAlchemy schema is intentionally retained in place so this web
 layer can use the current local database and records without a lossy conversion.
 """
 import json
+import logging
 import re
 from datetime import date
 from functools import wraps
 from pathlib import Path
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, InvalidHashError
+from argon2.exceptions import VerifyMismatchError, InvalidHashError, VerificationError
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
@@ -29,8 +30,11 @@ from backend.services.cards import card_pdf, CardAssetError
 from backend.services.visitor_cards import visitor_card_pdf
 from backend.services.timezone import today_local
 from sqlalchemy import update
+from backend.services.login_throttle import retry_after_seconds, record_failure, clear_user_failures
 
 hasher = PasswordHasher()
+logger = logging.getLogger(__name__)
+DUMMY_PASSWORD_HASH = hasher.hash("invalid-account-placeholder")
 
 
 def api_error(message, status=400):
@@ -63,6 +67,8 @@ def roles(*allowed):
         @signed_in
         def wrapped(request, *args, **kwargs):
             if request.operator.get("role") not in allowed:
+                logger.warning("Authorization denied for role=%s operation=%s",
+                               request.operator.get("role", "unknown"), view.__name__)
                 return api_error("Access denied for this role", 403)
             return view(request, *args, **kwargs)
         return wrapped
@@ -73,17 +79,32 @@ def database():
     return legacy_db.SessionLocal()
 
 
-def serialize_associate(associate):
-    return {
+def login_failure_response(username, remote_addr, *, event="Authentication failed"):
+    retry_after = record_failure(username, remote_addr)
+    logger.warning(event)
+    response = api_error("Too many failed login attempts. Try again later." if retry_after else "Invalid username or password",
+                         429 if retry_after else 401)
+    if retry_after:
+        response["Retry-After"] = str(retry_after)
+    return response
+
+
+def serialize_associate(associate, *, include_sensitive=True):
+    data = {
         "associate_id": associate.associate_id, "associate_no": associate.associate_no,
-        "name": associate.name, "contractor_name": associate.contractor_name,
-        "joining_date": associate.joining_date.isoformat(), "contact_no": associate.contact_no,
-        "emergency_contact": associate.emergency_contact,
-        "aadhaar_masked": f"XXXX XXXX {associate.aadhaar_last4}",
-        "photo_url": f"/api/associates/{associate.associate_id}/photo", "status": associate.status,
+        "name": associate.name, "status": associate.status,
         # Backward-compatible aliases
         "worker_id": associate.associate_id, "worker_no": associate.associate_no,
     }
+    if include_sensitive:
+        data.update({
+            "contractor_name": associate.contractor_name,
+            "joining_date": associate.joining_date.isoformat(), "contact_no": associate.contact_no,
+            "emergency_contact": associate.emergency_contact,
+            "aadhaar_masked": f"XXXX XXXX {associate.aadhaar_last4}",
+            "photo_url": f"/api/associates/{associate.associate_id}/photo",
+        })
+    return data
 
 
 def serialize_gate(row, name=None, photo_url=None):
@@ -142,12 +163,17 @@ def home(request):
 
 @require_GET
 def health(request):
-    db = database()
+    db = None
     try:
+        db = database()
         db.execute(select(1))
         return JsonResponse({"status": "ok"})
+    except Exception as exc:
+        logger.error("Health check failed (%s)", type(exc).__name__)
+        return JsonResponse({"status": "unavailable"}, status=503)
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 @require_POST
@@ -157,26 +183,37 @@ def login_view(request):
         return api_error("Invalid login request", 422)
     username = str(body.get("username", "")).strip()
     password = str(body.get("password", ""))
+    remote_addr = request.META.get("REMOTE_ADDR", "")
+    retry_after = retry_after_seconds(username, remote_addr)
+    if retry_after:
+        logger.warning("Authentication throttled")
+        response = api_error("Too many failed login attempts. Try again later.", 429)
+        response["Retry-After"] = str(retry_after)
+        return response
     if not username or len(username) > 80 or not password or len(password) > 200:
-        return api_error("Invalid username or password", 401)
+        return login_failure_response(username, remote_addr)
     db = database()
     try:
         admin = db.scalar(select(Admin).where(Admin.username == username))
         if not admin:
             try:
-                hasher.verify(hasher.hash("invalid-account-placeholder"), password)
-            except Exception:
+                hasher.verify(DUMMY_PASSWORD_HASH, password)
+            except VerificationError:
                 pass
-            return api_error("Invalid username or password", 401)
+            return login_failure_response(username, remote_addr)
         try:
             hasher.verify(admin.password_hash, password)
         except (VerifyMismatchError, InvalidHashError):
-            return api_error("Invalid username or password", 401)
+            return login_failure_response(username, remote_addr)
+        except VerificationError:
+            return login_failure_response(username, remote_addr, event="Login failed because a stored password hash is invalid")
         if hasher.check_needs_rehash(admin.password_hash):
             admin.password_hash = hasher.hash(password)
             db.commit()
-        request.session.cycle_key()
+        clear_user_failures(username)
+        request.session.flush()
         request.session["operator"] = {"id": admin.id, "username": admin.username, "role": getattr(admin, "role", "ADMIN")}
+        logger.info("Authentication succeeded role=%s", request.session["operator"]["role"])
         token = get_token(request)
         return JsonResponse({**request.session["operator"], "csrf_token": token})
     finally:
@@ -209,7 +246,7 @@ def summary(request):
 
 
 @require_http_methods(["GET", "POST"])
-@roles("ADMIN", "GATE", "CANTEEN")
+@roles("ADMIN")
 def associates(request):
     db = database()
     try:
@@ -239,13 +276,16 @@ def associates(request):
                 if existing_aadhaar:
                     # Decrypt and compare full Aadhaar
                     try:
-                        from cryptography.fernet import Fernet
+                        from cryptography.fernet import Fernet, InvalidToken
+                        if not existing_aadhaar.aadhaar_encrypted:
+                            raise InvalidToken("Stored Aadhaar value is missing")
                         fernet = Fernet(app_settings.aadhaar_encryption_key.encode())
                         stored_aadhaar = fernet.decrypt(existing_aadhaar.aadhaar_encrypted.encode()).decode()
-                        if stored_aadhaar == normalized_aadhaar:
-                            return api_error("Aadhaar number already registered.", 409)
-                    except Exception:
-                        pass  # If decryption fails, allow registration (different key scenario)
+                    except (InvalidToken, ValueError, AttributeError) as exc:
+                        logger.error("Aadhaar duplicate check failed (%s)", type(exc).__name__)
+                        return api_error("Aadhaar uniqueness could not be verified for an existing record. Contact an administrator.", 503)
+                    if stored_aadhaar == normalized_aadhaar:
+                        return api_error("Aadhaar number already registered.", 409)
 
                 # Duplicate contact check
                 existing_contact = db.scalar(
@@ -272,6 +312,7 @@ def associates(request):
                 db.rollback()
                 if saved:
                     saved.unlink(missing_ok=True)
+                logger.error("Associate registration failed (%s)", type(exc).__name__)
                 # Re-raise known validation errors
                 if hasattr(exc, 'args') and exc.args and isinstance(exc.args[0], str) and ("already registered" in exc.args[0].lower()):
                     return api_error(exc.args[0], 409)
@@ -333,7 +374,9 @@ def associate_detail(request, associate_id):
     db = database()
     try:
         associate = find_associate(db, associate_id)
-        return JsonResponse(serialize_associate(associate)) if associate else api_error("Associate not found", 404)
+        if not associate:
+            return api_error("Associate not found", 404)
+        return JsonResponse(serialize_associate(associate, include_sensitive=request.operator.get("role") == "ADMIN"))
     finally:
         db.close()
 
@@ -343,7 +386,7 @@ worker_detail = associate_detail
 
 
 @require_http_methods(["POST", "PATCH"])
-@roles("ADMIN", "GATE", "CANTEEN")
+@roles("ADMIN")
 def associate_status(request, associate_id):
     body = parse_body(request) or {}
     form = AssociateStatusForm(data=body)
@@ -392,7 +435,7 @@ worker_photo = associate_photo
 
 
 @require_GET
-@roles("ADMIN", "GATE", "CANTEEN")
+@roles("ADMIN")
 def associate_card(request, associate_id):
     db = database()
     try:
@@ -430,8 +473,9 @@ def gate_scan(request):
         return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
             "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
             "transaction_id": result.transaction_id})
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        logger.error("Gate scan failed (%s)", type(exc).__name__)
         return api_error("Gate scan could not be completed", 409)
     finally:
         db.close()
@@ -453,8 +497,9 @@ def manual_exit(request):
         return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
             "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
             "transaction_id": result.transaction_id})
-    except Exception:
+    except Exception as exc:
         db.rollback()
+        logger.error("Manual gate exit failed (%s)", type(exc).__name__)
         return api_error("Manual exit could not be completed", 409)
     finally:
         db.close()
@@ -594,10 +639,11 @@ def visitors(request):
                 if saved:
                     saved.unlink(missing_ok=True)
                 return api_error(str(ve), 409)
-            except Exception:
+            except Exception as exc:
                 db.rollback()
                 if saved:
                     saved.unlink(missing_ok=True)
+                logger.error("Visitor registration failed (%s)", type(exc).__name__)
                 return api_error("Registration could not be completed", 409)
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
         expire_stale_visitors(db)
@@ -680,8 +726,8 @@ def canteen_scan(request):
         return JsonResponse({"accepted": result.accepted, "reason": result.reason, "person": result.person,
             "gate_entry_time": result.gate_entry_time, "transaction_id": result.transaction_id,
             "meal_type": result.meal_type})
-    except Exception:
-        db.rollback(); return api_error("Canteen scan could not be completed", 409)
+    except Exception as exc:
+        db.rollback(); logger.error("Canteen scan failed (%s)", type(exc).__name__); return api_error("Canteen scan could not be completed", 409)
     finally:
         db.close()
 

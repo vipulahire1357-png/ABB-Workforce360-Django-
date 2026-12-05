@@ -1,0 +1,261 @@
+"""Small Playwright smoke journey against an isolated Workforce 360 database."""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from argon2 import PasswordHasher
+from playwright.sync_api import sync_playwright
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def browser_server(tmp_path_factory):
+    root = tmp_path_factory.mktemp("workforce360-browser")
+    db_file = root / "browser.sqlite3"
+    env = os.environ.copy()
+    env.update(
+        {
+            "WIR_ENVIRONMENT": "development",
+            "WIR_DATABASE_URL": f"sqlite:///{db_file.as_posix()}",
+            "WIR_SESSION_SECRET": "browser-test-session-secret-123456789012",
+            "WIR_ASSOCIATE_ID_SECRET": "browser-test-associate-id-secret-123456",
+            "WIR_UPLOAD_DIR": str(root / "uploads" / "associates"),
+            "WIR_VISITOR_UPLOAD_DIR": str(root / "uploads" / "visitors"),
+            "WIR_COOKIE_SECURE": "false",
+        }
+    )
+    subprocess.run([sys.executable, "-m", "backend.migrations.cli", "upgrade"], cwd=ROOT, env=env, check=True)
+    from backend.models import Admin, Associate, Visitor
+
+    engine = create_engine(env["WIR_DATABASE_URL"])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with Session(engine) as db:
+        db.add_all(
+            [
+                Admin(
+                    username="browser-admin",
+                    password_hash=PasswordHasher().hash("Browser-Only-Password-123!"),
+                    role="ADMIN",
+                ),
+                Admin(
+                    username="browser-gate",
+                    password_hash=PasswordHasher().hash("Browser-Only-Password-123!"),
+                    role="GATE",
+                ),
+                Admin(
+                    username="browser-canteen",
+                    password_hash=PasswordHasher().hash("Browser-Only-Password-123!"),
+                    role="CANTEEN",
+                ),
+                Associate(
+                    associate_no="WF-A-9001",
+                    associate_id="E2E-ASSOCIATE-ACTIVE",
+                    name="Browser Newest",
+                    contractor_name="E2E",
+                    joining_date=date.today(),
+                    contact_no="9000000001",
+                    emergency_contact="9000000002",
+                    aadhaar_last4="1111",
+                    photo_path="",
+                    status="Active",
+                ),
+                Associate(
+                    associate_no="WF-A-9002",
+                    associate_id="E2E-ASSOCIATE-OLDER",
+                    name="Browser Older",
+                    contractor_name="E2E",
+                    joining_date=date.today() - timedelta(days=10),
+                    contact_no="9000000003",
+                    emergency_contact="9000000004",
+                    aadhaar_last4="2222",
+                    photo_path="",
+                    status="Active",
+                ),
+                Visitor(
+                    visitor_no="WF-V-9001",
+                    visitor_id="E2E-VISITOR-ACTIVE",
+                    name="Browser Active Visitor",
+                    company_name="E2E",
+                    location="Test",
+                    host="Host",
+                    purpose="Browser journey",
+                    contact_no="9000000005",
+                    aadhaar_last4="3333",
+                    registration_timestamp=now,
+                    expiration_timestamp=now + timedelta(days=1),
+                    status="Active",
+                ),
+                Visitor(
+                    visitor_no="WF-V-9002",
+                    visitor_id="E2E-VISITOR-INACTIVE",
+                    name="Browser Inactive Visitor",
+                    company_name="E2E",
+                    location="Test",
+                    host="Host",
+                    purpose="Browser journey",
+                    contact_no="9000000006",
+                    aadhaar_last4="4444",
+                    registration_timestamp=now - timedelta(days=1),
+                    expiration_timestamp=now + timedelta(days=1),
+                    status="Inactive",
+                ),
+            ]
+        )
+        db.commit()
+    engine.dispose()
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    process = subprocess.Popen(
+        [sys.executable, "manage.py", "runserver", f"127.0.0.1:{port}", "--noreload"],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        import urllib.request
+
+        for _ in range(120):
+            if process.poll() is not None:
+                raise RuntimeError("Workforce 360 browser test server exited during startup")
+            try:
+                urllib.request.urlopen(base + "/api/health", timeout=1).close()
+                break
+            except Exception:
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("Workforce 360 browser test server did not become ready")
+        yield base
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+
+
+def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(browser_server)
+        page.locator("#login-username").fill("browser-admin")
+        page.locator("#login-password").fill("Browser-Only-Password-123!")
+        page.locator("#login-submit").click()
+        page.locator('[data-page="associates"]').wait_for()
+
+        page.locator('[data-page="associates"]').click()
+        page.locator("#associate-rows tr").first.wait_for()
+        assert page.locator("#associate-rows tr").first.inner_text().find("Browser Newest") >= 0
+        page.locator("#associate-search").fill("9000000003")
+        page.wait_for_function("document.querySelectorAll('#associate-rows tr').length === 1")
+        assert "Browser Older" in page.locator("#associate-rows").inner_text()
+
+        page.locator('[data-page="visitors"]').click()
+        page.locator("#visitor-rows tr").first.wait_for()
+        visitor_rows = page.locator("#visitor-rows").inner_text()
+        assert "Browser Active Visitor" in visitor_rows
+        assert "Browser Inactive Visitor" not in visitor_rows
+        page.locator("#visitor-search").fill("9000000005")
+        page.wait_for_function("document.querySelectorAll('#visitor-rows tr').length === 1")
+        assert "Browser Active Visitor" in page.locator("#visitor-rows").inner_text()
+
+        page.locator('[data-page="gate-scanner"]').click()
+        page.locator('#gate-form input[name="qr_code"]').evaluate('input => input.value = "E2E-ASSOCIATE-ACTIVE"')
+        page.locator("#gate-form").evaluate(
+            "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
+        )
+        page.locator("#gate-result").wait_for(state="visible")
+        assert "Entry Accepted" in page.locator("#gate-result").inner_text()
+
+        page.locator('[data-page="canteen"]').click()
+        page.locator('#canteen-form input[name="qr_code"]').evaluate('input => input.value = "E2E-ASSOCIATE-ACTIVE"')
+        page.locator("#canteen-form").evaluate(
+            "form => form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))"
+        )
+        page.locator("#canteen-result").wait_for(state="visible")
+
+        page.locator('.navitem[data-page="gate-history"]').click()
+        page.locator("#gate-history-rows tr").first.wait_for()
+        page.locator('.navitem[data-page="canteen-transactions"]').click()
+        page.locator("#canteen-transaction-rows").wait_for()
+
+        assert page.locator('.navitem[data-page="gate-scanner"]').count() == 1
+        page.locator("#logout").click()
+        page.locator("#login-form").wait_for()
+
+        for username, hidden_page, visible_page in (
+            ("browser-gate", "associates", "gate-scanner"),
+            ("browser-canteen", "gate-scanner", "canteen"),
+        ):
+            page.locator("#login-username").fill(username)
+            page.locator("#login-password").fill("Browser-Only-Password-123!")
+            page.locator("#login-submit").click()
+            page.locator(f'.navitem[data-page="{visible_page}"]').wait_for()
+            assert page.locator(f'.navitem[data-page="{hidden_page}"]').count() == 0
+            page.locator("#logout").click()
+            page.locator("#login-form").wait_for()
+        browser.close()
+
+
+def test_waitress_wsgi_health_endpoint(tmp_path):
+    import json
+    import urllib.request
+
+    db_file = tmp_path / "waitress.sqlite3"
+    env = os.environ.copy()
+    env.update(
+        {
+            "WIR_ENVIRONMENT": "development",
+            "WIR_DATABASE_URL": f"sqlite:///{db_file.as_posix()}",
+            "WIR_SESSION_SECRET": "waitress-test-session-secret-123456789",
+            "WIR_ASSOCIATE_ID_SECRET": "waitress-test-associate-secret-123456789",
+        }
+    )
+    subprocess.run([sys.executable, "-m", "backend.migrations.cli", "upgrade"], cwd=ROOT, env=env, check=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    process = subprocess.Popen(
+        [sys.executable, "-m", "backend.server", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        url = f"http://127.0.0.1:{port}/api/health"
+        for _ in range(60):
+            if process.poll() is not None:
+                logs = process.communicate()[0]
+                raise RuntimeError(f"Waitress exited during startup: {logs[-2000:]}")
+            try:
+                with urllib.request.urlopen(url, timeout=1) as response:
+                    assert json.loads(response.read()) == {"status": "ok"}
+                    return
+            except Exception:
+                time.sleep(0.25)
+        raise RuntimeError("Waitress did not become ready")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)

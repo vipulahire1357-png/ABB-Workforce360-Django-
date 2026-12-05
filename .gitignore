@@ -21,6 +21,7 @@ htmlcov/
 /secrets.md
 data/
 uploads/
+staticfiles/
 tmp/
 
 # Local presentation build output

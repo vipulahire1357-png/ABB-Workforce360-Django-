@@ -199,7 +199,7 @@ def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str) -> None:
     c.setStrokeColor(HexColor("#000000")); c.setLineWidth(0.55)
     c.rect(photo_x, photo_y, photo_w, photo_h, fill=0, stroke=1)
 
-    identity_x, identity_w = 4 * mm, W - 8 * mm
+    identity_w = W - 8 * mm
     c.setFillColor(NAVY)
     name_y, name_leading = photo_y - 3.8 * mm, 3.0 * mm
     name_lines, name_size = _fit_lines(str(associate.name).upper(), bold, 8.2, 5.8, identity_w, 2)

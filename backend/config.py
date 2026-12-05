@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +12,15 @@ class Settings(BaseSettings):
     logo_path: Path = ROOT / "assets" / "workforce360-logo.svg"
     font_dir: Path | None = None
     session_secret: str = ""
+    environment: str = "development"
+    debug: bool | None = None
+    allowed_hosts: str = ""
+    csrf_trusted_origins: str = ""
+    secure_proxy_ssl_header: bool = False
+    hsts_seconds: int = 31536000
+    hsts_include_subdomains: bool = False
+    backup_dir: Path | None = None
+    backup_retention_days: int = 30
     associate_id_secret: str = ""
     visitor_id_secret: str = ""
     aadhaar_encryption_key: str = ""
@@ -34,5 +44,31 @@ class Settings(BaseSettings):
             from cryptography.fernet import Fernet
             try: Fernet(self.aadhaar_encryption_key.encode())
             except Exception as exc: raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY must be a valid Fernet key") from exc
+
+    @property
+    def is_production(self) -> bool:
+        environment = self.environment.strip().lower()
+        if environment not in {"development", "test", "production"}:
+            raise RuntimeError("WIR_ENVIRONMENT must be development, test, or production")
+        return environment == "production"
+
+    def validate_production(self):
+        if not self.is_production:
+            return
+        self.validate_secrets()
+        if not self.aadhaar_encryption_key:
+            raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY is required in production")
+        hosts = [host.strip() for host in self.allowed_hosts.split(",") if host.strip()]
+        if not hosts or "*" in hosts:
+            raise RuntimeError("WIR_ALLOWED_HOSTS must list the production host names")
+        origins = [origin.strip() for origin in self.csrf_trusted_origins.split(",") if origin.strip()]
+        if any(urlsplit(origin).scheme != "https" or not urlsplit(origin).netloc for origin in origins):
+            raise RuntimeError("WIR_CSRF_TRUSTED_ORIGINS must contain HTTPS origins only in production")
+        if self.debug is True:
+            raise RuntimeError("WIR_DEBUG must be false in production")
+        if not self.cookie_secure:
+            raise RuntimeError("WIR_COOKIE_SECURE must be true in production")
+        if self.hsts_seconds < 1:
+            raise RuntimeError("WIR_HSTS_SECONDS must be greater than zero in production")
 
 settings = Settings()

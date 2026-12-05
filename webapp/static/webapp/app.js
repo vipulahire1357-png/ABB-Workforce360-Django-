@@ -27,6 +27,9 @@
 
   const fmt = v => v ? new Date(v).toLocaleString() : "—";
   const fmtTime = v => v ? new Date(v).toLocaleTimeString() : "—";
+  const escapeHtml = value => String(value ?? "—").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[ch]);
 
   function debounce(fn, ms) {
     let timer;
@@ -38,13 +41,16 @@
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML = `<div class="confirm-dialog">
-      <h3>${title}</h3>
-      <p>${message}</p>
+      <h3></h3>
+      <p></p>
       <div class="confirm-actions">
         <button class="btn btn-secondary" data-action="cancel">Cancel</button>
-        <button class="btn btn-danger" data-action="confirm">${confirmLabel}</button>
+        <button class="btn btn-danger" data-action="confirm"></button>
       </div>
     </div>`;
+    overlay.querySelector("h3").textContent = title;
+    overlay.querySelector("p").textContent = message;
+    overlay.querySelector('[data-action="confirm"]').textContent = confirmLabel;
     document.body.append(overlay);
     overlay.querySelector('[data-action="cancel"]').addEventListener("click", () => overlay.remove());
     overlay.querySelector('[data-action="confirm"]').addEventListener("click", () => {
@@ -58,17 +64,21 @@
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML = `<div class="confirm-dialog">
-      <h3>${title}</h3>
-      <p>${message}</p>
+      <h3></h3>
+      <p></p>
       <div class="form-group" style="margin:12px 0">
-        <label class="form-label">${inputLabel}</label>
+        <label class="form-label"></label>
         <input class="form-input" id="prompt-input" placeholder="Scan or paste ID…" autofocus>
       </div>
       <div class="confirm-actions">
         <button class="btn btn-secondary" data-action="cancel">Cancel</button>
-        <button class="btn btn-primary" data-action="confirm">${confirmLabel}</button>
+        <button class="btn btn-primary" data-action="confirm"></button>
       </div>
     </div>`;
+    overlay.querySelector("h3").textContent = title;
+    overlay.querySelector("p").textContent = message;
+    overlay.querySelector(".form-label").textContent = inputLabel;
+    overlay.querySelector('[data-action="confirm"]').textContent = confirmLabel;
     document.body.append(overlay);
     overlay.querySelector('[data-action="cancel"]').addEventListener("click", () => overlay.remove());
     overlay.querySelector('[data-action="confirm"]').addEventListener("click", () => {
@@ -582,7 +592,7 @@
       ["Status", data.status],
     ];
     const photoHtml = photoUrl
-      ? `<img src="${photoUrl}" alt="${data.name}">`
+      ? `<img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(data.name)}">`
       : "";
     const dlLabel = isAssociate ? "Download ID Card" : "Download Pass";
     const no = isAssociate ? data.associate_no : data.visitor_no;
@@ -590,13 +600,13 @@
       <div class="preview-header">
         ${photoHtml}
         <div class="preview-header-text">
-          <h3>${data.name}</h3>
-          <p>${isAssociate ? `Associate ${no}` : `Visitor Pass ${no}`} — Registered successfully</p>
+          <h3>${escapeHtml(data.name)}</h3>
+          <p>${escapeHtml(isAssociate ? `Associate ${no}` : `Visitor Pass ${no}`)} — Registered successfully</p>
         </div>
       </div>
       <div class="preview-body">
         <div class="preview-grid">
-          ${fields.map(([l, v]) => `<div class="preview-field"><label>${l}</label><span>${v ?? "—"}</span></div>`).join("")}
+          ${fields.map(([l, v]) => `<div class="preview-field"><label>${escapeHtml(l)}</label><span>${escapeHtml(v)}</span></div>`).join("")}
         </div>
       </div>
       <div class="preview-footer">
@@ -905,9 +915,9 @@
               } catch (e) { notice(e.message, true); }
             };
             if (newStatus === "Inactive") {
-              confirmAction(
+      confirmAction(
                 "Deactivate Associate",
-                `Are you sure you want to deactivate <b>${a.name}</b> (${a.associate_no})? They will not be able to enter the facility.`,
+                `Are you sure you want to deactivate ${a.name} (${a.associate_no})? They will not be able to enter the facility.`,
                 "Deactivate",
                 action
               );
@@ -1104,20 +1114,22 @@
     let html = `<div class="result-badge">`;
     if (result.accepted) {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`;
-      html += `<div><h2>${result.event_type === "EXIT" ? "Exit Accepted" : "Entry Accepted"}</h2><span>${result.reason}</span></div>`;
+      html += `<div><h2>${result.event_type === "EXIT" ? "Exit Accepted" : "Entry Accepted"}</h2><span>${escapeHtml(result.reason)}</span></div>`;
     } else {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
-      html += `<div><h2>Scan Rejected</h2><span>${result.reason}</span></div>`;
+      html += `<div><h2>Scan Rejected</h2><span>${escapeHtml(result.reason)}</span></div>`;
     }
     html += `</div>`;
     if (result.person) {
       const p = result.person;
+      const typeClass = ["ASSOCIATE", "VISITOR"].includes(p.person_type) ? p.person_type.toLowerCase() : "unknown";
+      const statusClass = ["ACTIVE", "INACTIVE"].includes(String(p.status || "").toUpperCase()) ? p.status.toLowerCase() : "unknown";
       const photoHtml = p.photo_url
-        ? `<img class="person-photo" src="${p.photo_url}" alt="${p.name}" loading="lazy">`
+        ? `<img class="person-photo" src="${escapeHtml(p.photo_url)}" alt="${escapeHtml(p.name)}" loading="lazy">`
         : `<div class="person-photo-placeholder"><svg viewBox="0 0 20 20" fill="currentColor" width="24" height="24"><path d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"/></svg></div>`;
       html += `<div class="result-person">${photoHtml}<div class="person-info">
-        <div class="person-badges"><span class="badge badge-${p.person_type?.toLowerCase()}">${p.person_type}</span><span class="badge badge-${p.status?.toLowerCase()}">${p.status}</span></div>
-        <h3>${p.name}</h3><div class="person-meta"><span>ID: <b>${p.person_id}</b></span>${p.detail ? `<span>${p.detail}</span>` : ""}</div>
+        <div class="person-badges"><span class="badge badge-${typeClass}">${escapeHtml(p.person_type)}</span><span class="badge badge-${statusClass}">${escapeHtml(p.status)}</span></div>
+        <h3>${escapeHtml(p.name)}</h3><div class="person-meta"><span>ID: <b>${escapeHtml(p.person_id)}</b></span>${p.detail ? `<span>${escapeHtml(p.detail)}</span>` : ""}</div>
       </div></div>`;
     }
     if (result.remaining_seconds) {
@@ -1317,24 +1329,25 @@
     let html = `<div class="result-badge">`;
     if (result.accepted) {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`;
-      html += `<div><h2>${result.meal_type || "Meal"} Accepted</h2><span>${result.reason}</span></div>`;
+      html += `<div><h2>${escapeHtml(result.meal_type || "Meal")} Accepted</h2><span>${escapeHtml(result.reason)}</span></div>`;
     } else {
       html += `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`;
-      html += `<div><h2>Scan Rejected</h2><span>${result.reason}${result.meal_type ? ` (${result.meal_type})` : ""}</span></div>`;
+      html += `<div><h2>Scan Rejected</h2><span>${escapeHtml(result.reason)}${result.meal_type ? ` (${escapeHtml(result.meal_type)})` : ""}</span></div>`;
     }
     html += `</div>`;
     if (result.person) {
       const p = result.person;
+      const typeClass = ["ASSOCIATE", "VISITOR"].includes(p.person_type) ? p.person_type.toLowerCase() : "unknown";
       const photoHtml = p.photo_url
-        ? `<img class="person-photo" src="${p.photo_url}" alt="${p.name}" loading="lazy">`
+        ? `<img class="person-photo" src="${escapeHtml(p.photo_url)}" alt="${escapeHtml(p.name)}" loading="lazy">`
         : `<div class="person-photo-placeholder"><svg viewBox="0 0 20 20" fill="currentColor" width="24" height="24"><path d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"/></svg></div>`;
       html += `<div class="result-person">${photoHtml}<div class="person-info">
-        <div class="person-badges"><span class="badge badge-${p.person_type?.toLowerCase()}">${p.person_type}</span></div>
-        <h3>${p.name}</h3><div class="person-meta"><span>ID: <b>${p.person_id}</b></span>${p.detail ? `<span>${p.detail}</span>` : ""}</div>
+        <div class="person-badges"><span class="badge badge-${typeClass}">${escapeHtml(p.person_type)}</span></div>
+        <h3>${escapeHtml(p.name)}</h3><div class="person-meta"><span>ID: <b>${escapeHtml(p.person_id)}</b></span>${p.detail ? `<span>${escapeHtml(p.detail)}</span>` : ""}</div>
       </div></div>`;
     }
     if (result.gate_entry_time) {
-      html += `<div style="margin-top:10px;font-size:11px;color:var(--text-3)">Gate entry: ${fmt(result.gate_entry_time)}</div>`;
+      html += `<div style="margin-top:10px;font-size:11px;color:var(--text-3)">Gate entry: ${escapeHtml(fmt(result.gate_entry_time))}</div>`;
     }
     box.innerHTML = html;
   }
