@@ -218,54 +218,6 @@
     return d;
   }
 
-  function openPeopleDetails(title, rows) {
-    const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay people-details-overlay";
-    const dialog = document.createElement("div");
-    dialog.className = "confirm-dialog people-details-dialog";
-    const heading = document.createElement("div"); heading.className = "people-details-heading";
-    const h = document.createElement("h3"); h.textContent = title;
-    const close = mkButton("✕", "btn btn-secondary btn-xs", () => overlay.remove()); close.setAttribute("aria-label", "Close details");
-    heading.append(h, close);
-    const meta = document.createElement("p"); meta.textContent = `${rows.length} ${rows.length === 1 ? "record" : "records"}`;
-    const wrap = document.createElement("div"); wrap.className = "people-details-table-wrap";
-    const table = document.createElement("table");
-    const thead = document.createElement("thead"), headerRow = document.createElement("tr");
-    ["Photo", "Name", "Person ID", "Type", "Event", "Time"].forEach(label => { const th = document.createElement("th"); th.textContent = label; headerRow.append(th); });
-    thead.append(headerRow); table.append(thead);
-    const body = document.createElement("tbody");
-    rows.forEach(person => {
-      const tr = document.createElement("tr");
-      const photoCell = document.createElement("td");
-      if (person.photo_url) {
-        const img = document.createElement("img"); img.className = "people-details-photo";
-        img.src = person.photo_url; img.alt = person.name ? `${person.name} photo` : "Person photo"; img.loading = "lazy";
-        photoCell.append(img);
-      } else photoCell.textContent = "—";
-      tr.append(photoCell);
-      cell(tr, person.name || "—", "cell-strong"); cell(tr, person.person_id || "—", "cell-mono");
-      const typeLabel = ({ ASSOCIATE: "Associate", VISITOR: "Visitor", UNKNOWN: "Unknown" })[person.person_type] || person.person_type || "Unknown";
-      cell(tr, typeLabel);
-      cell(tr, person.event_type || (person.scan_result === "ACCEPTED" ? "Meal" : "—"));
-      cell(tr, fmt(person.scan_timestamp)); body.append(tr);
-    });
-    if (!rows.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 6; td.textContent = "No people match this card."; td.className = "empty-state"; tr.append(td); body.append(tr); }
-    table.append(body); wrap.append(table); dialog.append(heading, meta, wrap); overlay.append(dialog); document.body.append(overlay);
-    overlay.addEventListener("click", e => { if (e.target === overlay) overlay.remove(); });
-    overlay.addEventListener("keydown", e => { if (e.key === "Escape") overlay.remove(); });
-    close.focus();
-  }
-
-  function makePeopleStatCard(label, value, colorClass, rows) {
-    const card = makeStatCard(label, value, colorClass);
-    card.classList.add("stat-card-clickable"); card.tabIndex = 0; card.setAttribute("role", "button");
-    card.setAttribute("aria-label", `${label}: ${value}. Show details`);
-    const open = () => openPeopleDetails(label, rows);
-    card.addEventListener("click", open);
-    card.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
-    return card;
-  }
-
   async function loadAllAssociates() {
     const first = await api("/api/associates?page=1&page_size=100");
     const pages = await Promise.all(Array.from({ length: Math.ceil(first.total / 100) - 1 }, (_, i) =>
@@ -959,26 +911,25 @@
      Data Loaders
      ================================================================ */
 
+  let dashboardRefreshTimer = null;
   async function loadDashboard() {
     try {
-      const [summary, gate, meals, gateRecent, canteenRecent] = await Promise.all([
-        api("/api/summary"), api("/api/gate/report"), api("/api/canteen/report"),
-        api("/api/gate/transactions?page=1&page_size=100"),
-        api("/api/canteen/transactions?page=1&page_size=100"),
-      ]);
+      const summary = await api("/api/summary");
       $("#dash-total").textContent = summary.total;
       $("#dash-active").textContent = summary.active;
       $("#dash-inactive").textContent = summary.inactive;
-      const container = $("#daily-summary");
-      container.replaceChildren(
-        makePeopleStatCard("Gate Entries", gate.accepted_entries, "green", gate.transactions.filter(row => row.validation_result === "ACCEPTED" && row.event_type === "ENTRY")),
-        makePeopleStatCard("Gate Exits", gate.accepted_exits, "blue", gate.transactions.filter(row => row.validation_result === "ACCEPTED" && row.event_type === "EXIT")),
-        makePeopleStatCard("Meal Scans", meals.successful_scans, "orange", meals.transactions.filter(row => row.scan_result === "ACCEPTED")),
-        makePeopleStatCard("Associates Inside", gate.estimated_associates_inside ?? gate.estimated_workers_inside, "red", gate.associates_inside ?? gate.workers_inside ?? []),
-        makePeopleStatCard("Visitors Inside", gate.estimated_visitors_inside, "blue", gate.visitors_inside),
-      );
-      renderDashboardRecentActivity(gateRecent.items, canteenRecent.items);
-    } catch (e) { notice(e.message, true); }
+      $("#daily-associates-onsite").textContent = summary.associates_on_site;
+      $("#daily-visitors-onsite").textContent = summary.visitors_on_site;
+      $("#daily-canteen-transactions").textContent = summary.canteen_transactions;
+      $("#daily-visitors-today").textContent = summary.visitors_today;
+      const date = $("#daily-activity-date");
+      if (date) date.textContent = summary.date_label;
+      clearTimeout(dashboardRefreshTimer);
+      dashboardRefreshTimer = window.setTimeout(loadDashboard, summary.refresh_after_ms);
+    } catch (e) {
+      dashboardRefreshTimer = window.setTimeout(loadDashboard, 60_000);
+      notice(e.message, true);
+    }
   }
 
   async function loadAssociates() {
@@ -1160,53 +1111,6 @@
       );
       item.append(left, badge);
       container.append(item);
-    });
-  }
-
-  function compareTransactionRowsNewestFirst(a, b) {
-    const aTime = Date.parse(a.scan_timestamp || "");
-    const bTime = Date.parse(b.scan_timestamp || "");
-    const aHasTime = Number.isFinite(aTime), bHasTime = Number.isFinite(bTime);
-    if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
-    if (aHasTime && aTime !== bTime) return bTime - aTime;
-    const idOrder = (Number(b.id) || 0) - (Number(a.id) || 0);
-    return idOrder || a.source.localeCompare(b.source);
-  }
-  function renderDashboardRecentActivity(gateRows, canteenRows) {
-    const body = $("#dashboard-recent-rows");
-    if (!body) return;
-    const activity = [
-      ...gateRows.map(row => ({ ...row, source: "gate" })),
-      ...canteenRows.map(row => ({ ...row, source: "canteen" })),
-    ].sort(compareTransactionRowsNewestFirst).slice(0, 5);
-    body.replaceChildren();
-    if (!activity.length) {
-      const tr = document.createElement("tr"), td = document.createElement("td");
-      td.colSpan = 6; td.className = "dashboard-recent-empty"; td.textContent = "No recent activity.";
-      tr.append(td); body.append(tr); return;
-    }
-    activity.forEach(row => {
-      const tr = document.createElement("tr");
-      cell(tr, fmtTime(row.scan_timestamp));
-      const isCanteen = row.source === "canteen";
-      const accepted = isCanteen ? row.scan_result === "ACCEPTED" : row.validation_result === "ACCEPTED";
-      const eventType = isCanteen ? "MEAL" : row.event_type;
-      const personType = row.person_type === "VISITOR" ? "Visitor" : "Associate";
-      const activityType = isCanteen ? `Canteen (${row.meal_type || "Meal"})` : `${personType} ${eventType === "EXIT" ? "Exit" : "Entry"}`;
-      const iconTd = document.createElement("td");
-      const icon = document.createElement("span");
-      icon.className = `dashboard-activity-icon ${isCanteen ? "meal" : eventType === "EXIT" ? "exit" : "entry"}`;
-      icon.textContent = isCanteen ? "✦" : eventType === "EXIT" ? "↗" : "↙";
-      icon.setAttribute("aria-label", activityType);
-      iconTd.append(icon); tr.append(iconTd);
-      cell(tr, activityType);
-      cell(tr, row.name || "—", "cell-strong");
-      cell(tr, row.person_id || "—", "cell-mono");
-      const status = isCanteen ? (accepted ? "Meal Taken" : "Rejected")
-        : (accepted ? (eventType === "EXIT" ? "Exited" : "Entered") : "Rejected");
-      const statusClass = accepted ? (isCanteen ? "meal" : eventType === "EXIT" ? "exit" : "entry") : "rejected";
-      const statusTd = document.createElement("td"); statusTd.append(makeBadge(status, statusClass)); tr.append(statusTd);
-      body.append(tr);
     });
   }
 

@@ -326,3 +326,30 @@ def test_transaction_date_filter_modes_persist_validate_and_reset(browser_server
         assert page.locator("#canteen-date-mode").input_value() == "today"
         assert page_errors == []
         browser.close()
+
+
+def test_dashboard_daily_activity_cards_and_date(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(browser_server)
+        page.locator("#login-username").fill("browser-admin")
+        page.locator("#login-password").fill("Browser-Only-Password-123!")
+        page.locator("#login-submit").click()
+
+        page.locator("#daily-activity-date").wait_for()
+        page.wait_for_function(
+            "() => { const value = document.querySelector('#daily-visitors-today'); "
+            "return value && value.textContent !== String.fromCharCode(8212); }"
+        )
+        cards = page.locator("#daily-summary .stat-card")
+        assert cards.count() == 4
+        labels = ["Associates on site", "Visitors on site", "Canteen transactions", "Visitors today"]
+        for label, card in zip(labels, cards.all()):
+            assert label.upper() in card.inner_text()
+        date_label = page.locator("#daily-activity-date").inner_text()
+        assert len(date_label.split()) == 4
+        assert page.get_by_text("Recent Activity", exact=True).count() == 0
+        assert page.get_by_text("Gate Entries", exact=True).count() == 0
+        assert page.get_by_text("Gate Exits", exact=True).count() == 0
+        browser.close()

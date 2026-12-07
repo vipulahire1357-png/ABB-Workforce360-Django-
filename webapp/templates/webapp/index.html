@@ -7,7 +7,7 @@
   <title>Workforce360</title>
   <meta name="description" content="Workforce360 workforce management, gate operations, and canteen services.">
   <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
-  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261105-2">
+  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261208-1">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
 <body>
@@ -143,22 +143,13 @@
         </div>
         <div class="card dashboard-activity">
           <div class="pad">
-            <div class="dashboard-section-heading"><div><h2>Daily Activity</h2><span>Today at Workforce360</span></div></div>
-            <div class="stats-row stats-5" id="daily-summary">
-              <div class="stat-card"><span class="stat-label">Loading…</span><span class="stat-value">—</span></div>
+            <div class="dashboard-section-heading"><div><h2>Daily Activity</h2><span class="dashboard-date" id="daily-activity-date">{{ today_label }}</span></div></div>
+            <div class="stats-row stats-4" id="daily-summary">
+              <div class="stat-card"><span class="stat-label">Associates on site</span><span class="stat-value green" id="daily-associates-onsite">—</span></div>
+              <div class="stat-card"><span class="stat-label">Visitors on site</span><span class="stat-value blue" id="daily-visitors-onsite">—</span></div>
+              <div class="stat-card"><span class="stat-label">Canteen transactions</span><span class="stat-value orange" id="daily-canteen-transactions">—</span></div>
+              <div class="stat-card"><span class="stat-label">Visitors today</span><span class="stat-value red" id="daily-visitors-today">—</span></div>
             </div>
-          </div>
-        </div>
-        <div class="card dashboard-recent-activity">
-          <div class="dashboard-recent-heading">
-            <h2>Recent Activity</h2>
-            <button class="btn btn-ghost btn-sm" data-page="gate-history">View gate transactions <span aria-hidden="true">→</span></button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Time</th><th>Type</th><th>Activity</th><th>Name</th><th>ID / Pass No.</th><th>Status</th></tr></thead>
-              <tbody id="dashboard-recent-rows"><tr><td colspan="6" class="dashboard-recent-empty">Loading recent activity…</td></tr></tbody>
-            </table>
           </div>
         </div>
       </section>
@@ -647,6 +638,6 @@
 
 </div><!-- /shell -->
 
-<script src="{% static 'webapp/app.js' %}?v=20261208-2" defer></script>
+<script src="{% static 'webapp/app.js' %}?v=20261208-3" defer></script>
 </body>
 </html>

@@ -401,19 +401,9 @@ img { display: block; max-width: 100%; }
 .dashboard-section-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .dashboard-section-heading h2 { margin: 0 0 4px; font-size: 16px; }
 .dashboard-section-heading span { color: var(--text-3); font-size: 12px; }
+.dashboard-section-heading .dashboard-date { color: var(--text-2); font-size: 14px; font-weight: 600; }
 .dashboard-activity #daily-summary { margin: 0; }
 .dashboard-activity #daily-summary .stat-card { padding: 15px 17px; }
-.dashboard-recent-activity { margin-top: 18px; overflow: hidden; }
-.dashboard-recent-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 20px; }
-.dashboard-recent-heading h2 { font-size: 15px; font-weight: 700; }
-.dashboard-recent-heading .btn { color: var(--info); }
-.dashboard-recent-activity table { min-width: 700px; }
-.dashboard-recent-activity th, .dashboard-recent-activity td { white-space: nowrap; }
-.dashboard-recent-empty { padding: 20px !important; color: var(--text-3); text-align: center; }
-.dashboard-activity-icon { display: inline-grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; font-weight: 700; }
-.dashboard-activity-icon.entry { background: var(--success-bg); color: var(--success-text); }
-.dashboard-activity-icon.exit { background: var(--info-bg); color: var(--info-text); }
-.dashboard-activity-icon.meal { background: var(--warning-bg); color: var(--warning-text); }
 .gate-history-counts { padding: 14px 16px 0; margin-bottom: 0; }
 .gate-history-counts .stat-card { padding: 15px 17px; }
 
@@ -439,7 +429,6 @@ img { display: block; max-width: 100%; }
   .dashboard-welcome-actions { gap: 12px; }
   .dashboard-brand-logo { display: none; }
   .dashboard-associate-stats { grid-template-columns: 1fr; }
-  .dashboard-recent-heading { padding: 13px 15px; }
 }
 
 /* ---- 12  Tables ---- */
@@ -799,15 +788,6 @@ tr:hover td { background: var(--surface-hover); }
 .confirm-dialog h3 { font-size: 16px; font-weight: 700; margin: 0 0 8px; color: var(--text-1); }
 .confirm-dialog p { font-size: 13px; color: var(--text-2); margin: 0 0 20px; line-height: 1.5; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.people-details-overlay { z-index: 80; }
-.people-details-dialog { width: min(900px, calc(100vw - 32px)); max-height: 85vh; overflow: hidden; }
-.people-details-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.people-details-heading h3 { margin: 0; }
-.people-details-table-wrap { max-height: 65vh; overflow: auto; margin-top: 12px; }
-.people-details-table-wrap table { width: 100%; border-collapse: collapse; }
-.people-details-table-wrap th, .people-details-table-wrap td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); font-size: 12px; }
-.people-details-table-wrap th { position: sticky; top: 0; background: var(--surface-hover); color: var(--text-2); }
-.people-details-photo { width: 36px; height: 42px; object-fit: cover; border-radius: var(--radius-xs); }
 .btn-danger { background: var(--error); color: white; }
 .btn-danger:hover { background: #B91C1C; }
 

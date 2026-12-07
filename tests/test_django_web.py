@@ -78,6 +78,85 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(response.json()["role"], "ADMIN")
         self.assertEqual(self.client.get("/api/summary").status_code, 200)
 
+    def test_dashboard_daily_activity_metrics_use_current_presence_and_local_day(self):
+        now = now_local()
+        today = now.date()
+        yesterday = today - timedelta(days=1)
+        local_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        associates = [
+            Associate(associate_no="WF-A-DASH-1", associate_id="DASH-ASSOC-IN", name="Inside Associate",
+                      contractor_name="Test", joining_date=today, contact_no="9876500001",
+                      emergency_contact="9876500011", aadhaar_last4="1001", photo_path="missing.jpg"),
+            Associate(associate_no="WF-A-DASH-2", associate_id="DASH-ASSOC-OUT", name="Exited Associate",
+                      contractor_name="Test", joining_date=today, contact_no="9876500002",
+                      emergency_contact="9876500012", aadhaar_last4="1002", photo_path="missing.jpg"),
+        ]
+        visitors = [
+            Visitor(visitor_no=f"WF-V-DASH-{index}", visitor_id=visitor_id, name=f"Visitor {index}",
+                    company_name="Test", location="Test", host="Host", purpose="Visit",
+                    contact_no=f"987651000{index}", aadhaar_last4=f"20{index:02}",
+                    registration_timestamp=registered, expiration_timestamp=registered.replace(
+                        hour=23, minute=59, second=59
+                    ), status="Active")
+            for index, (visitor_id, registered) in enumerate([
+                ("DASH-VIS-IN", now),
+                ("DASH-VIS-OUT", now),
+                ("DASH-VIS-REGISTERED", now),
+                ("DASH-VIS-RECORDED", local_start - timedelta(days=1)),
+            ], start=1)
+        ]
+        # A visitor registered before today may still be represented by an accepted entry today.
+        visitors[-1].expiration_timestamp = now + timedelta(hours=1)
+        scan_events = [
+            ("DASH-ASSOC-IN", "ASSOCIATE", "ENTRY", now - timedelta(minutes=30)),
+            ("DASH-ASSOC-IN", "ASSOCIATE", "ENTRY", now - timedelta(minutes=20)),
+            ("DASH-ASSOC-OUT", "ASSOCIATE", "ENTRY", now - timedelta(minutes=40)),
+            ("DASH-ASSOC-OUT", "ASSOCIATE", "EXIT", now - timedelta(minutes=10)),
+            ("DASH-VIS-IN", "VISITOR", "ENTRY", now - timedelta(minutes=35)),
+            ("DASH-VIS-OUT", "VISITOR", "ENTRY", now - timedelta(minutes=25)),
+            ("DASH-VIS-OUT", "VISITOR", "EXIT", now - timedelta(minutes=5)),
+            ("DASH-VIS-RECORDED", "VISITOR", "ENTRY", now - timedelta(minutes=15)),
+        ]
+        with dbmod.SessionLocal() as db:
+            db.add_all(associates + visitors)
+            db.flush()
+            for index, (person_id, person_type, event_type, scanned) in enumerate(scan_events, start=1):
+                db.add(GateTransaction(
+                    id=index, event_date=scanned.date(), scan_timestamp=scanned,
+                    person_id=person_id, person_type=person_type, event_type=event_type,
+                    qr_code_scanned=person_id, validation_result="ACCEPTED",
+                ))
+            db.add_all([
+                CanteenTransaction(person_id="DASH-ASSOC-IN", person_type="ASSOCIATE", business_date=today,
+                                   scan_timestamp=now - timedelta(hours=2), scan_result="ACCEPTED", meal_type="Breakfast"),
+                CanteenTransaction(person_id="DASH-ASSOC-IN", person_type="ASSOCIATE", business_date=today,
+                                   scan_timestamp=now - timedelta(hours=1), scan_result="ACCEPTED", meal_type="Lunch"),
+                CanteenTransaction(person_id="DASH-ASSOC-OUT", person_type="ASSOCIATE", business_date=today,
+                                   scan_timestamp=now - timedelta(minutes=1), scan_result="REJECTED", meal_type="Dinner"),
+                CanteenTransaction(person_id="DASH-VIS-OUT", person_type="VISITOR", business_date=yesterday,
+                                   scan_timestamp=now - timedelta(days=1), scan_result="ACCEPTED", meal_type="Dinner"),
+            ])
+            db.commit()
+
+        self.login()
+        response = self.client.get("/api/summary")
+        self.assertEqual(response.status_code, 200)
+        summary = response.json()
+        self.assertEqual(summary["date"], today.isoformat())
+        self.assertEqual(summary["date_label"], today.strftime("%A, %d %B %Y"))
+        self.assertGreater(summary["refresh_after_ms"], 0)
+        self.assertEqual(summary["associates_on_site"], 1)
+        self.assertEqual(summary["visitors_on_site"], 2)
+        self.assertEqual(summary["canteen_transactions"], 2)
+        self.assertEqual(summary["visitors_today"], 4)
+
+        page = self.client.get("/")
+        self.assertContains(page, today.strftime("%A, %d %B %Y"))
+        self.assertContains(page, 'id="daily-summary"')
+        self.assertNotContains(page, "Gate Entries")
+        self.assertNotContains(page, "Gate Exits")
+        self.assertNotContains(page, "Recent Activity")
+
     def test_login_throttle_applies_a_short_cooldown_after_repeated_failures(self):
         from backend.services.login_throttle import USER_FAILURE_LIMIT
         token = self.csrf_token()

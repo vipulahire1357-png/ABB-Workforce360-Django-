@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import wraps
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, select, union
 
 from backend import db as legacy_db
 from backend.config import settings as app_settings
@@ -31,7 +31,7 @@ from backend.services import gate as gate_service, canteen as canteen_service
 from backend.services.visitors import register_visitor, expire_stale_visitors, serialize_visitor
 from backend.services.cards import card_pdf, CardAssetError
 from backend.services.visitor_cards import visitor_card_pdf
-from backend.services.timezone import today_local
+from backend.services.timezone import now_local, site_tz, today_local
 from sqlalchemy import update
 from backend.services.login_throttle import retry_after_seconds, record_failure, clear_user_failures
 
@@ -242,10 +242,12 @@ def valid_photo(upload, required=False):
 
 def home(request):
     if request.session.get("operator"):
+        current_date = today_local()
         context = {
             "operator": request.session["operator"],
             "csrf_token": get_token(request),
-            "today": today_local().isoformat(),
+            "today": current_date.isoformat(),
+            "today_label": current_date.strftime("%A, %d %B %Y"),
         }
         return render(request, "webapp/index.html", context)
     return render(request, "webapp/login.html", {"csrf_token": get_token(request)})
@@ -330,7 +332,59 @@ def summary(request):
     try:
         total = db.scalar(select(func.count()).select_from(Associate)) or 0
         active = db.scalar(select(func.count()).select_from(Associate).where(Associate.status == "Active")) or 0
-        return JsonResponse({"total": total, "active": active, "inactive": total - active})
+        now = now_local()
+        today = now.date()
+        local_start = datetime.combine(today, time.min, tzinfo=now.tzinfo or site_tz())
+        next_day = today + timedelta(days=1)
+        local_end = datetime.combine(next_day, time.min, tzinfo=now.tzinfo or site_tz())
+
+        latest_events = _latest_accepted_gate_events()
+        presence_counts = db.execute(
+            select(
+                latest_events.c.person_type,
+                func.count(func.distinct(latest_events.c.person_id)).label("people_count"),
+            )
+            .where(latest_events.c.position == 1, latest_events.c.event_type == "ENTRY")
+            .group_by(latest_events.c.person_type)
+        ).all()
+        current_presence = {row.person_type: row.people_count for row in presence_counts}
+
+        successful_meals = db.scalar(
+            select(func.count(CanteenTransaction.id)).where(
+                CanteenTransaction.business_date == today,
+                CanteenTransaction.scan_result == "ACCEPTED",
+            )
+        ) or 0
+        visitor_activity_ids = union(
+            select(Visitor.visitor_id.label("person_id")).where(
+                Visitor.registration_timestamp >= local_start,
+                Visitor.registration_timestamp < local_end,
+            ),
+            select(GateTransaction.person_id.label("person_id")).where(
+                GateTransaction.event_date == today,
+                GateTransaction.person_type == "VISITOR",
+                GateTransaction.event_type == "ENTRY",
+                GateTransaction.validation_result == "ACCEPTED",
+            ),
+        ).subquery()
+        visitors_today = db.scalar(
+            select(func.count()).select_from(visitor_activity_ids)
+        ) or 0
+        refresh_after_ms = max(
+            1000, int((local_end.timestamp() - now.timestamp()) * 1000) + 250
+        )
+        return JsonResponse({
+            "total": total,
+            "active": active,
+            "inactive": total - active,
+            "date": today.isoformat(),
+            "date_label": today.strftime("%A, %d %B %Y"),
+            "refresh_after_ms": refresh_after_ms,
+            "associates_on_site": current_presence.get("ASSOCIATE", 0),
+            "visitors_on_site": current_presence.get("VISITOR", 0),
+            "canteen_transactions": successful_meals,
+            "visitors_today": visitors_today,
+        })
     finally:
         db.close()
 
