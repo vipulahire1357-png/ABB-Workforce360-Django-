@@ -517,6 +517,260 @@ class DjangoWebAdapterTests(SimpleTestCase):
         canteen = self.client.get("/api/canteen/transactions?page=1&page_size=1")
         self.assertEqual(canteen.json()["items"][0]["person_id"], "WFQ-C2")
 
+    def test_transaction_pages_default_to_today_and_keep_historical_date_filters(self):
+        today = now_local().replace(hour=12, minute=0, second=0, microsecond=0)
+        yesterday = today.date() - timedelta(days=1)
+        with dbmod.SessionLocal() as db:
+            db.add_all(
+                [
+                    GateTransaction(
+                        id=1,
+                        event_date=yesterday,
+                        scan_timestamp=today - timedelta(days=1),
+                        person_id="GATE-YESTERDAY",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned="GATE-YESTERDAY",
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        id=2,
+                        event_date=today.date(),
+                        scan_timestamp=today - timedelta(hours=1),
+                        person_id="GATE-TODAY-OLD",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned="GATE-TODAY-OLD",
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        id=3,
+                        event_date=today.date(),
+                        scan_timestamp=today,
+                        person_id="GATE-TODAY-TIE-1",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned="GATE-TODAY-TIE-1",
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        id=4,
+                        event_date=today.date(),
+                        scan_timestamp=today,
+                        person_id="GATE-TODAY-TIE-2",
+                        person_type="ASSOCIATE",
+                        event_type="EXIT",
+                        qr_code_scanned="GATE-TODAY-TIE-2",
+                        validation_result="ACCEPTED",
+                    ),
+                ]
+            )
+            db.add_all(
+                [
+                    CanteenTransaction(
+                        id=1,
+                        person_id="CANTEEN-YESTERDAY",
+                        person_type="ASSOCIATE",
+                        business_date=yesterday,
+                        scan_timestamp=today - timedelta(days=1),
+                        scan_result="ACCEPTED",
+                        meal_type="Breakfast",
+                    ),
+                    CanteenTransaction(
+                        id=2,
+                        person_id="CANTEEN-TODAY-OLD",
+                        person_type="ASSOCIATE",
+                        business_date=today.date(),
+                        scan_timestamp=today - timedelta(hours=1),
+                        scan_result="ACCEPTED",
+                        meal_type="Lunch",
+                    ),
+                    CanteenTransaction(
+                        id=3,
+                        person_id="CANTEEN-TODAY-TIE-1",
+                        person_type="ASSOCIATE",
+                        business_date=today.date(),
+                        scan_timestamp=today,
+                        scan_result="ACCEPTED",
+                        meal_type="Dinner",
+                    ),
+                    CanteenTransaction(
+                        id=4,
+                        person_id="CANTEEN-TODAY-TIE-2",
+                        person_type="ASSOCIATE",
+                        business_date=today.date(),
+                        scan_timestamp=today,
+                        scan_result="REJECTED",
+                        meal_type="Dinner",
+                    ),
+                ]
+            )
+            db.commit()
+
+        self.login()
+        gate_default = self.client.get("/api/gate/transactions?default_today=1&page=1&page_size=2")
+        self.assertEqual(
+            [row["person_id"] for row in gate_default.json()["items"]],
+            ["GATE-TODAY-TIE-2", "GATE-TODAY-TIE-1"],
+        )
+        gate_next_page = self.client.get("/api/gate/transactions?default_today=1&page=2&page_size=2")
+        self.assertEqual([row["person_id"] for row in gate_next_page.json()["items"]], ["GATE-TODAY-OLD"])
+        gate_historical = self.client.get(
+            f"/api/gate/transactions?default_today=1&event_date={yesterday.isoformat()}"
+        )
+        self.assertEqual([row["person_id"] for row in gate_historical.json()["items"]], ["GATE-YESTERDAY"])
+        gate_combined = self.client.get(
+            "/api/gate/transactions?default_today=1&event_date="
+            f"{today.date().isoformat()}&event_type=EXIT&result=ACCEPTED"
+        )
+        self.assertEqual([row["person_id"] for row in gate_combined.json()["items"]], ["GATE-TODAY-TIE-2"])
+
+        canteen_default = self.client.get("/api/canteen/transactions?default_today=1&page=1&page_size=2")
+        self.assertEqual(
+            [row["person_id"] for row in canteen_default.json()["items"]],
+            ["CANTEEN-TODAY-TIE-2", "CANTEEN-TODAY-TIE-1"],
+        )
+        canteen_next_page = self.client.get("/api/canteen/transactions?default_today=1&page=2&page_size=2")
+        self.assertEqual([row["person_id"] for row in canteen_next_page.json()["items"]], ["CANTEEN-TODAY-OLD"])
+        canteen_historical = self.client.get(
+            f"/api/canteen/transactions?default_today=1&business_date={yesterday.isoformat()}"
+        )
+        self.assertEqual([row["person_id"] for row in canteen_historical.json()["items"]], ["CANTEEN-YESTERDAY"])
+        canteen_combined = self.client.get(
+            "/api/canteen/transactions?default_today=1&business_date="
+            f"{today.date().isoformat()}&meal_type=Dinner&result=ACCEPTED"
+        )
+        self.assertEqual([row["person_id"] for row in canteen_combined.json()["items"]], ["CANTEEN-TODAY-TIE-1"])
+
+    def test_transaction_date_filter_modes_apply_to_gate_canteen_and_reports(self):
+        from datetime import datetime
+
+        today = now_local().date()
+        yesterday = today - timedelta(days=1)
+        tomorrow = today + timedelta(days=1)
+        leap_feb_28 = date(2024, 2, 28)
+        leap_feb_29 = date(2024, 2, 29)
+        march_1 = date(2024, 3, 1)
+
+        def scan_time(day, hour):
+            local_now = now_local()
+            return datetime(day.year, day.month, day.day, hour, tzinfo=local_now.tzinfo)
+
+        gate_records = [
+            (yesterday, "GATE-YESTERDAY", 9, "ENTRY", "ACCEPTED"),
+            (today, "GATE-TODAY-OLD", 9, "ENTRY", "ACCEPTED"),
+            (today, "GATE-TODAY-NEW", 11, "EXIT", "ACCEPTED"),
+            (tomorrow, "GATE-TOMORROW", 9, "ENTRY", "ACCEPTED"),
+            (leap_feb_28, "GATE-FEB-28", 9, "ENTRY", "ACCEPTED"),
+            (leap_feb_29, "GATE-FEB-29", 9, "EXIT", "ACCEPTED"),
+            (march_1, "GATE-MAR-01", 9, "ENTRY", "ACCEPTED"),
+        ]
+        canteen_records = [
+            (yesterday, "CANTEEN-YESTERDAY", 9, "Breakfast", "ACCEPTED"),
+            (today, "CANTEEN-TODAY-OLD", 9, "Lunch", "ACCEPTED"),
+            (today, "CANTEEN-TODAY-NEW", 11, "Dinner", "REJECTED"),
+            (tomorrow, "CANTEEN-TOMORROW", 9, "Breakfast", "ACCEPTED"),
+            (leap_feb_28, "CANTEEN-FEB-28", 9, "Lunch", "ACCEPTED"),
+            (leap_feb_29, "CANTEEN-FEB-29", 9, "Dinner", "ACCEPTED"),
+            (march_1, "CANTEEN-MAR-01", 9, "Supper", "ACCEPTED"),
+        ]
+        with dbmod.SessionLocal() as db:
+            for index, (day, person_id, hour, event_type, result) in enumerate(gate_records, start=1):
+                db.add(
+                    GateTransaction(
+                        id=index,
+                        event_date=day,
+                        scan_timestamp=scan_time(day, hour),
+                        person_id=person_id,
+                        person_type="ASSOCIATE",
+                        event_type=event_type,
+                        qr_code_scanned=person_id,
+                        validation_result=result,
+                    )
+                )
+            for index, (day, person_id, hour, meal_type, result) in enumerate(canteen_records, start=1):
+                db.add(
+                    CanteenTransaction(
+                        id=index,
+                        person_id=person_id,
+                        person_type="ASSOCIATE",
+                        business_date=day,
+                        scan_timestamp=scan_time(day, hour),
+                        scan_result=result,
+                        meal_type=meal_type,
+                    )
+                )
+            db.commit()
+
+        self.login()
+        gate_today = self.client.get("/api/gate/transactions?date_mode=today")
+        self.assertEqual(
+            [row["person_id"] for row in gate_today.json()["items"]],
+            ["GATE-TODAY-NEW", "GATE-TODAY-OLD"],
+        )
+        gate_yesterday = self.client.get("/api/gate/transactions?date_mode=yesterday")
+        self.assertEqual([row["person_id"] for row in gate_yesterday.json()["items"]], ["GATE-YESTERDAY"])
+        gate_range = self.client.get(
+            f"/api/gate/transactions?date_mode=custom_range&start_date={yesterday}&end_date={today}&page=1&page_size=2"
+        )
+        self.assertEqual([row["person_id"] for row in gate_range.json()["items"]], ["GATE-TODAY-NEW", "GATE-TODAY-OLD"])
+        gate_range_next_page = self.client.get(
+            f"/api/gate/transactions?date_mode=custom_range&start_date={yesterday}&end_date={today}&page=2&page_size=2"
+        )
+        self.assertEqual([row["person_id"] for row in gate_range_next_page.json()["items"]], ["GATE-YESTERDAY"])
+        gate_bad_range = self.client.get(
+            f"/api/gate/transactions?date_mode=custom_range&start_date={today}&end_date={yesterday}"
+        )
+        self.assertEqual(gate_bad_range.status_code, 422)
+        self.assertIn("End Date", gate_bad_range.json()["detail"])
+        gate_day = self.client.get("/api/gate/transactions?date_mode=day&selected_date=2024-02-29")
+        self.assertEqual([row["person_id"] for row in gate_day.json()["items"]], ["GATE-FEB-29"])
+        gate_february = self.client.get("/api/gate/transactions?date_mode=month&month=2&year=2024")
+        self.assertEqual(
+            {row["person_id"] for row in gate_february.json()["items"]},
+            {"GATE-FEB-28", "GATE-FEB-29"},
+        )
+        gate_combined = self.client.get("/api/gate/transactions?date_mode=today&person_id=GATE-TODAY-NEW&event_type=EXIT")
+        self.assertEqual([row["person_id"] for row in gate_combined.json()["items"]], ["GATE-TODAY-NEW"])
+        gate_report = self.client.get(
+            f"/api/gate/report?date_mode=custom_range&start_date={yesterday}&end_date={today}"
+        )
+        self.assertEqual(gate_report.json()["total_transactions"], 3)
+        self.assertEqual(gate_report.json()["date_end"], today.isoformat())
+
+        canteen_today = self.client.get("/api/canteen/transactions?date_mode=today")
+        self.assertEqual(
+            [row["person_id"] for row in canteen_today.json()["items"]],
+            ["CANTEEN-TODAY-NEW", "CANTEEN-TODAY-OLD"],
+        )
+        canteen_yesterday = self.client.get("/api/canteen/transactions?date_mode=yesterday")
+        self.assertEqual([row["person_id"] for row in canteen_yesterday.json()["items"]], ["CANTEEN-YESTERDAY"])
+        canteen_range = self.client.get(
+            f"/api/canteen/transactions?date_mode=custom_range&start_date={yesterday}&end_date={today}"
+        )
+        self.assertEqual(
+            {row["person_id"] for row in canteen_range.json()["items"]},
+            {"CANTEEN-YESTERDAY", "CANTEEN-TODAY-OLD", "CANTEEN-TODAY-NEW"},
+        )
+        canteen_bad_range = self.client.get(
+            f"/api/canteen/transactions?date_mode=custom_range&start_date={today}&end_date={yesterday}"
+        )
+        self.assertEqual(canteen_bad_range.status_code, 422)
+        self.assertIn("End Date", canteen_bad_range.json()["detail"])
+        canteen_day = self.client.get("/api/canteen/transactions?date_mode=day&selected_date=2024-02-29")
+        self.assertEqual([row["person_id"] for row in canteen_day.json()["items"]], ["CANTEEN-FEB-29"])
+        canteen_february = self.client.get("/api/canteen/transactions?date_mode=month&month=2&year=2024")
+        self.assertEqual(
+            {row["person_id"] for row in canteen_february.json()["items"]},
+            {"CANTEEN-FEB-28", "CANTEEN-FEB-29"},
+        )
+        canteen_combined = self.client.get(
+            "/api/canteen/transactions?date_mode=today&person_id=CANTEEN-TODAY-NEW&result=REJECTED"
+        )
+        self.assertEqual([row["person_id"] for row in canteen_combined.json()["items"]], ["CANTEEN-TODAY-NEW"])
+        canteen_report = self.client.get("/api/canteen/report?date_mode=month&month=2&year=2024")
+        self.assertEqual(canteen_report.json()["total_scans"], 2)
+
     def test_scanner_activity_is_limited_to_configured_local_date(self):
         today = now_local()
         dates = ((-1, "YESTERDAY"), (0, "TODAY"), (1, "TOMORROW"))
@@ -544,34 +798,67 @@ class DjangoWebAdapterTests(SimpleTestCase):
                         scan_result="ACCEPTED",
                     )
                 )
+            db.flush()
+            db.add(
+                GateTransaction(
+                    event_date=today.date(),
+                    scan_timestamp=today,
+                    person_id="GATE-TODAY-NEWER-ID",
+                    person_type="ASSOCIATE",
+                    event_type="EXIT",
+                    qr_code_scanned="GATE-TODAY-NEWER-ID",
+                    validation_result="ACCEPTED",
+                )
+            )
+            db.add(
+                CanteenTransaction(
+                    person_id="CANTEEN-TODAY-NEWER-ID",
+                    person_type="ASSOCIATE",
+                    business_date=today.date(),
+                    scan_timestamp=today,
+                    scan_result="ACCEPTED",
+                )
+            )
             db.commit()
 
         self.login("gate-user", "gate-password-long")
         gate_feed = self.client.get("/api/gate/transactions?today_only=1&page=1&page_size=10")
         self.assertEqual(gate_feed.status_code, 200)
-        self.assertEqual({row["person_id"] for row in gate_feed.json()["items"]}, {"GATE-TODAY"})
+        self.assertEqual(
+            [row["person_id"] for row in gate_feed.json()["items"]],
+            ["GATE-TODAY-NEWER-ID", "GATE-TODAY"],
+        )
         gate_conflicting_date = self.client.get(
             f"/api/gate/transactions?today_only=1&event_date={(today.date() - timedelta(days=1)).isoformat()}"
         )
-        self.assertEqual({row["person_id"] for row in gate_conflicting_date.json()["items"]}, {"GATE-TODAY"})
+        self.assertEqual(
+            {row["person_id"] for row in gate_conflicting_date.json()["items"]},
+            {"GATE-TODAY-NEWER-ID", "GATE-TODAY"},
+        )
         gate_history = self.client.get("/api/gate/transactions?page=1&page_size=10")
         self.assertEqual(
             {row["person_id"] for row in gate_history.json()["items"]},
-            {f"GATE-{suffix}" for _, suffix in dates},
+            {f"GATE-{suffix}" for _, suffix in dates} | {"GATE-TODAY-NEWER-ID"},
         )
 
         self.login("canteen-user", "canteen-password-long")
         canteen_feed = self.client.get("/api/canteen/transactions?today_only=1&page=1&page_size=10")
         self.assertEqual(canteen_feed.status_code, 200)
-        self.assertEqual({row["person_id"] for row in canteen_feed.json()["items"]}, {"CANTEEN-TODAY"})
+        self.assertEqual(
+            [row["person_id"] for row in canteen_feed.json()["items"]],
+            ["CANTEEN-TODAY-NEWER-ID", "CANTEEN-TODAY"],
+        )
         canteen_conflicting_date = self.client.get(
             f"/api/canteen/transactions?today_only=1&business_date={(today.date() + timedelta(days=1)).isoformat()}"
         )
-        self.assertEqual({row["person_id"] for row in canteen_conflicting_date.json()["items"]}, {"CANTEEN-TODAY"})
+        self.assertEqual(
+            {row["person_id"] for row in canteen_conflicting_date.json()["items"]},
+            {"CANTEEN-TODAY-NEWER-ID", "CANTEEN-TODAY"},
+        )
         canteen_history = self.client.get("/api/canteen/transactions?page=1&page_size=10")
         self.assertEqual(
             {row["person_id"] for row in canteen_history.json()["items"]},
-            {f"CANTEEN-{suffix}" for _, suffix in dates},
+            {f"CANTEEN-{suffix}" for _, suffix in dates} | {"CANTEEN-TODAY-NEWER-ID"},
         )
 
     def test_scanner_activity_headings_are_standardized(self):
@@ -581,6 +868,10 @@ class DjangoWebAdapterTests(SimpleTestCase):
         html = response.content.decode()
         self.assertEqual(html.count("Today's Activity"), 2)
         self.assertNotIn("Today's Scans", html)
+        self.assertIn(f'data-transaction-date-filter="gate" data-today="{now_local().date().isoformat()}"', html)
+        self.assertIn(f'data-transaction-date-filter="canteen" data-today="{now_local().date().isoformat()}"', html)
+        self.assertIn('id="gate-date-mode"', html)
+        self.assertIn('id="canteen-date-mode"', html)
 
     def test_canteen_uses_person_id_column_default_and_report_filters(self):
         from sqlalchemy import inspect, text

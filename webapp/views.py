@@ -6,7 +6,8 @@ layer can use the current local database and records without a lossy conversion.
 import json
 import logging
 import re
-from datetime import date
+from calendar import monthrange
+from datetime import date, timedelta
 from functools import wraps
 from pathlib import Path
 
@@ -79,6 +80,71 @@ def roles(*allowed):
 
 def database():
     return legacy_db.SessionLocal()
+
+
+class TransactionDateFilterError(ValueError):
+    """An invalid or incomplete transaction date-filter selection."""
+
+
+def _transaction_date_bounds(params, *, legacy_date_param=None, default_today=False):
+    """Return inclusive local-date bounds for scanner/history/report requests."""
+    if params.get("today_only") == "1":
+        target = today_local()
+        return target, target
+
+    mode = (params.get("date_mode") or "").strip().lower()
+    today = today_local()
+
+    def parse_date(param, label):
+        raw = params.get(param, "").strip()
+        if not raw:
+            raise TransactionDateFilterError(f"Select a {label} date.")
+        try:
+            return date.fromisoformat(raw)
+        except ValueError as exc:
+            raise TransactionDateFilterError(f"Enter a valid {label} date.") from exc
+
+    if mode == "today":
+        return today, today
+    if mode == "yesterday":
+        yesterday = today - timedelta(days=1)
+        return yesterday, yesterday
+    if mode == "custom_range":
+        start = parse_date("start_date", "start")
+        end = parse_date("end_date", "end")
+        if end < start:
+            raise TransactionDateFilterError("End Date must be the same as or later than Start Date.")
+        return start, end
+    if mode == "day":
+        selected = parse_date("selected_date", "selected")
+        return selected, selected
+    if mode == "month":
+        try:
+            year = int(params.get("year", ""))
+            month = int(params.get("month", ""))
+            if not 1 <= year <= 9999 or not 1 <= month <= 12:
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise TransactionDateFilterError("Select a valid month and year.") from exc
+        start = date(year, month, 1)
+        end = date(year, month, monthrange(year, month)[1])
+        return start, end
+    if mode:
+        raise TransactionDateFilterError("Select a valid date filter option.")
+
+    if legacy_date_param and params.get(legacy_date_param):
+        selected = parse_date(legacy_date_param, "selected")
+        return selected, selected
+    if default_today or params.get("default_today") == "1":
+        return today, today
+    return None
+
+
+def _filter_transaction_dates(stmt, date_column, bounds):
+    if bounds is None:
+        return stmt
+    start, end = bounds
+    return stmt.where(date_column >= start, date_column <= end)
 
 
 def login_failure_response(username, remote_addr, *, event="Authentication failed"):
@@ -176,7 +242,11 @@ def valid_photo(upload, required=False):
 
 def home(request):
     if request.session.get("operator"):
-        context = {"operator": request.session["operator"], "csrf_token": get_token(request)}
+        context = {
+            "operator": request.session["operator"],
+            "csrf_token": get_token(request),
+            "today": today_local().isoformat(),
+        }
         return render(request, "webapp/index.html", context)
     return render(request, "webapp/login.html", {"csrf_token": get_token(request)})
 
@@ -584,11 +654,8 @@ def gate_history(request):
     db = database()
     try:
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        stmt = select(GateTransaction)
-        if request.GET.get("today_only") == "1":
-            stmt = stmt.where(GateTransaction.event_date == today_local())
-        elif request.GET.get("event_date"):
-            stmt = stmt.where(GateTransaction.event_date == date.fromisoformat(request.GET["event_date"]))
+        date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="event_date")
+        stmt = _filter_transaction_dates(select(GateTransaction), GateTransaction.event_date, date_bounds)
         if request.GET.get("person_type"):
             pt = request.GET["person_type"].upper()
             # Accept both legacy WORKER and new ASSOCIATE
@@ -618,6 +685,8 @@ def gate_history(request):
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_gate(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
+    except TransactionDateFilterError as exc:
+        return api_error(str(exc), 422)
     except ValueError:
         return api_error("Invalid filter", 422)
     finally:
@@ -629,9 +698,11 @@ def gate_history(request):
 def gate_report(request):
     db = database()
     try:
-        target = date.fromisoformat(request.GET["report_date"]) if request.GET.get("report_date") else today_local()
-        counts = db.execute(
-            select(
+        date_bounds = _transaction_date_bounds(
+            request.GET, legacy_date_param="report_date", default_today=True
+        )
+        target_start, target_end = date_bounds
+        counts_stmt = select(
                 func.count(GateTransaction.id).label("total_transactions"),
                 func.coalesce(
                     func.sum(
@@ -654,12 +725,16 @@ def gate_report(request):
                         case((GateTransaction.validation_result == "ACCEPTED", GateTransaction.person_id), else_=None)
                     )
                 ).label("unique_persons"),
-            ).where(GateTransaction.event_date == target)
+            )
+        counts = db.execute(
+            _filter_transaction_dates(counts_stmt, GateTransaction.event_date, date_bounds)
         ).one()
+        rows_stmt = _filter_transaction_dates(
+            select(GateTransaction), GateTransaction.event_date, date_bounds
+        )
         rows = list(
             db.scalars(
-                select(GateTransaction)
-                .where(GateTransaction.event_date == target)
+                rows_stmt
                 .order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())
             )
         )
@@ -672,7 +747,9 @@ def gate_report(request):
         ).all()
         details = _resolve_person_details(db, [*inside_rows, *rows])
         inside_people = [serialize_gate(event, *details.get(event.person_id, (None, None))) for event in inside_rows]
-        return JsonResponse({"date": target.isoformat(), "total_transactions": counts.total_transactions,
+        return JsonResponse({"date": target_start.isoformat(),
+            "date_start": target_start.isoformat(), "date_end": target_end.isoformat(),
+            "total_transactions": counts.total_transactions,
             "accepted_entries": counts.accepted_entries,
             "accepted_exits": counts.accepted_exits,
             "estimated_associates_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
@@ -686,6 +763,8 @@ def gate_report(request):
             "rejected": counts.rejected,
             "unique_persons": counts.unique_persons,
             "transactions": [serialize_gate(row, *details.get(row.person_id, (None, None))) for row in rows]})
+    except TransactionDateFilterError as exc:
+        return api_error(str(exc), 422)
     except ValueError:
         return api_error("Invalid report date", 422)
     finally:
@@ -852,11 +931,10 @@ def canteen_history(request):
     db = database()
     try:
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        stmt = select(CanteenTransaction)
-        if request.GET.get("today_only") == "1":
-            stmt = stmt.where(CanteenTransaction.business_date == today_local())
-        elif request.GET.get("business_date"):
-            stmt = stmt.where(CanteenTransaction.business_date == date.fromisoformat(request.GET["business_date"]))
+        date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="business_date")
+        stmt = _filter_transaction_dates(
+            select(CanteenTransaction), CanteenTransaction.business_date, date_bounds
+        )
         person_id = request.GET.get("person_id") or request.GET.get("worker_id")
         if person_id:
             stmt = stmt.where(CanteenTransaction.person_id == person_id.strip().upper())
@@ -874,6 +952,8 @@ def canteen_history(request):
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_canteen(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
+    except TransactionDateFilterError as exc:
+        return api_error(str(exc), 422)
     except ValueError:
         return api_error("Invalid filter", 422)
     finally:
@@ -885,8 +965,14 @@ def canteen_history(request):
 def canteen_report(request):
     db = database()
     try:
-        target = date.fromisoformat(request.GET["report_date"]) if request.GET.get("report_date") else today_local()
-        rows = list(db.scalars(select(CanteenTransaction).where(CanteenTransaction.business_date == target).order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc())))
+        date_bounds = _transaction_date_bounds(
+            request.GET, legacy_date_param="report_date", default_today=True
+        )
+        target_start, target_end = date_bounds
+        rows_stmt = _filter_transaction_dates(
+            select(CanteenTransaction), CanteenTransaction.business_date, date_bounds
+        ).order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc())
+        rows = list(db.scalars(rows_stmt))
         accepted = [r for r in rows if r.scan_result == "ACCEPTED"]
         rejected = [r for r in rows if r.scan_result == "REJECTED"]
         person_details = _resolve_person_details(db, rows, "person_id")
@@ -899,7 +985,9 @@ def canteen_report(request):
                 "associates": len({r.person_id for r in meal_accepted if r.person_type == "ASSOCIATE"}),
                 "visitors": len({r.person_id for r in meal_accepted if r.person_type == "VISITOR"}),
             }
-        return JsonResponse({"date": target.isoformat(), "total_scans": len(rows), "successful_scans": len(accepted),
+        return JsonResponse({"date": target_start.isoformat(),
+            "date_start": target_start.isoformat(), "date_end": target_end.isoformat(),
+            "total_scans": len(rows), "successful_scans": len(accepted),
             "unique_people": len({r.person_id for r in accepted}),
             "unique_associates": len({r.person_id for r in accepted if r.person_type == "ASSOCIATE"}),
             "unique_visitors": len({r.person_id for r in accepted if r.person_type == "VISITOR"}),
@@ -910,6 +998,8 @@ def canteen_report(request):
             "no_gate_entry": sum(r.rejection_reason == "NO_GATE_ENTRY" for r in rejected),
             "meal_stats": meal_stats,
             "transactions": [serialize_canteen(r, *person_details.get(r.person_id, (None, None))) for r in rows]})
+    except TransactionDateFilterError as exc:
+        return api_error(str(exc), 422)
     except ValueError:
         return api_error("Invalid report date", 422)
     finally:

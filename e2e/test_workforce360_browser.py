@@ -261,3 +261,68 @@ def test_waitress_wsgi_health_endpoint(tmp_path):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=10)
+
+
+def test_transaction_date_filter_modes_persist_validate_and_reset(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page_errors = []
+        api_requests = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.on("request", lambda request: api_requests.append(request.url) if "/api/gate/transactions?" in request.url else None)
+        page.add_init_script(
+            "sessionStorage.setItem('wf-gate-transaction-filters', "
+            "JSON.stringify({'gate-date-mode':'yesterday'}));"
+        )
+        page.goto(browser_server)
+        page.locator("#login-username").fill("browser-admin")
+        page.locator("#login-password").fill("Browser-Only-Password-123!")
+        page.locator("#login-submit").click()
+
+        with page.expect_request(lambda request: "/api/gate/transactions?" in request.url and "date_mode=today" in request.url):
+            page.locator('.navitem[data-page="gate-history"]').click()
+        page.locator("#gate-date-mode").wait_for()
+        assert page.locator("#gate-date-mode").input_value() == "today"
+        page.locator("#gate-date-mode").select_option("custom_range")
+        page.locator("#gate-start-date").fill("2030-02-01")
+        page.locator("#gate-end-date").fill("2029-01-01")
+        page.locator("#gate-apply-date").click()
+        assert "End Date" in page.locator("#gate-date-error").inner_text()
+        page.locator("#gate-start-date").fill("2024-02-01")
+        page.locator("#gate-end-date").fill("2024-02-29")
+        page.locator("#gate-apply-date").click()
+        page.get_by_text("Applied period: 2024-02-01 – 2024-02-29").wait_for()
+        page.locator("#gate-person-search").fill("GATE-TEST")
+        page.wait_for_timeout(400)
+        assert any("date_mode=custom_range" in url and "start_date=2024-02-01" in url and
+                   "end_date=2024-02-29" in url and "person_id=GATE-TEST" in url for url in api_requests)
+        page.reload()
+        page.locator("#gate-date-mode").wait_for()
+        assert page.locator("#gate-date-mode").input_value() == "custom_range"
+        assert page.locator("#gate-start-date").input_value() == "2024-02-01"
+        assert page.locator("#gate-end-date").input_value() == "2024-02-29"
+        assert page.locator("#gate-person-search").input_value() == "GATE-TEST"
+        page.locator("#gate-filter-reset").click()
+        assert page.locator("#gate-date-mode").input_value() == "today"
+        assert page.locator("#gate-start-date").input_value() == ""
+        assert page.locator("#gate-end-date").input_value() == ""
+        assert page.locator("#gate-person-search").input_value() == ""
+
+        page.locator('.navitem[data-page="canteen-transactions"]').click()
+        page.locator("#canteen-date-mode").wait_for()
+        assert page.locator("#canteen-date-mode").input_value() == "today"
+        page.locator("#canteen-date-mode").select_option("month")
+        page.locator("#canteen-month").select_option("2")
+        page.locator("#canteen-year").fill("2024")
+        page.locator("#canteen-apply-date").click()
+        page.get_by_text("Applied period: February 2024").wait_for()
+        page.reload()
+        page.locator("#canteen-date-mode").wait_for()
+        assert page.locator("#canteen-date-mode").input_value() == "month"
+        assert page.locator("#canteen-month").input_value() == "2"
+        assert page.locator("#canteen-year").input_value() == "2024"
+        page.locator("#canteen-filter-reset").click()
+        assert page.locator("#canteen-date-mode").input_value() == "today"
+        assert page_errors == []
+        browser.close()

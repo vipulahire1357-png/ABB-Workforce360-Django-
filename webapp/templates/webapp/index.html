@@ -436,31 +436,66 @@
         </div>
         <div class="panel">
           <div class="table-filters">
-            <div class="filter-group">
-              <input type="date" class="filter-input" id="gate-date">
-              <select class="filter-input" id="gate-result-filter">
-                <option value="">All results</option>
-                <option value="ACCEPTED">Accepted</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-              <select class="filter-input" id="gate-event-filter" aria-label="Filter gate event">
-                <option value="">All events</option>
-                <option value="ENTRY">Entry</option>
-                <option value="EXIT">Exit</option>
-              </select>
-              <select class="filter-input" id="gate-type-filter" aria-label="Filter person type">
-                <option value="">All types</option>
-                <option value="ASSOCIATE">Associate</option>
-                <option value="VISITOR">Visitor</option>
-                <option value="UNKNOWN">Unknown</option>
-              </select>
-              <select class="filter-input" id="gate-presence-filter" aria-label="Filter people currently inside">
-                <option value="">Inside filter</option>
-                <option value="ASSOCIATES_INSIDE">Associates Inside</option>
-                <option value="VISITORS_INSIDE">Visitors Inside</option>
-              </select>
+            <div class="transaction-filter-controls">
+              <div class="transaction-date-filter" data-transaction-date-filter="gate" data-today="{{ today }}">
+                <label for="gate-date-mode">Date</label>
+                <select class="filter-input" id="gate-date-mode">
+                  <option value="today" selected>Today (Default)</option>
+                  <option value="yesterday">Yesterday</option>
+                  <option value="custom_range">Custom Range</option>
+                  <option value="day">Day</option>
+                  <option value="month">Month</option>
+                </select>
+                <div class="transaction-date-fields" data-date-filter-fields="gate" data-date-mode="custom_range" hidden>
+                  <label for="gate-start-date">Start Date<input type="date" class="filter-input" id="gate-start-date"></label>
+                  <label for="gate-end-date">End Date<input type="date" class="filter-input" id="gate-end-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="gate" data-date-mode="day" hidden>
+                  <label for="gate-selected-date">Date<input type="date" class="filter-input" id="gate-selected-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="gate" data-date-mode="month" hidden>
+                  <label for="gate-month">Month<select class="filter-input" id="gate-month">
+                    <option value="1">January</option><option value="2">February</option>
+                    <option value="3">March</option><option value="4">April</option>
+                    <option value="5">May</option><option value="6">June</option>
+                    <option value="7">July</option><option value="8">August</option>
+                    <option value="9">September</option><option value="10">October</option>
+                    <option value="11">November</option><option value="12">December</option>
+                  </select></label>
+                  <label for="gate-year">Year<input type="number" class="filter-input" id="gate-year" min="1" max="9999" step="1"></label>
+                </div>
+              </div>
+              <div class="filter-group">
+                <input type="search" class="filter-input" id="gate-person-search" placeholder="Search Person ID" aria-label="Search by person ID">
+                <select class="filter-input" id="gate-result-filter">
+                  <option value="">All results</option>
+                  <option value="ACCEPTED">Accepted</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+                <select class="filter-input" id="gate-event-filter" aria-label="Filter gate event">
+                  <option value="">All events</option>
+                  <option value="ENTRY">Entry</option>
+                  <option value="EXIT">Exit</option>
+                </select>
+                <select class="filter-input" id="gate-type-filter" aria-label="Filter person type">
+                  <option value="">All types</option>
+                  <option value="ASSOCIATE">Associate</option>
+                  <option value="VISITOR">Visitor</option>
+                  <option value="UNKNOWN">Unknown</option>
+                </select>
+                <select class="filter-input" id="gate-presence-filter" aria-label="Filter people currently inside">
+                  <option value="">Inside filter</option>
+                  <option value="ASSOCIATES_INSIDE">Associates Inside</option>
+                  <option value="VISITORS_INSIDE">Visitors Inside</option>
+                </select>
+              </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="gate-filter-reset" type="button">Reset filters</button>
+            <div class="transaction-filter-actions">
+              <span class="transaction-filter-period" id="gate-applied-period" aria-live="polite">Applied period: Today ({{ today }})</span>
+              <button class="btn btn-primary btn-sm" id="gate-apply-date" type="button">Apply</button>
+              <button class="btn btn-secondary btn-sm" id="gate-filter-reset" type="button">Reset</button>
+              <div class="transaction-filter-error" id="gate-date-error" role="alert" hidden></div>
+            </div>
           </div>
           <div class="stats-row stats-4 gate-history-counts" id="gate-history-counts"></div>
           <div class="table-wrap">
@@ -530,28 +565,63 @@
         </div>
         <div class="panel">
           <div class="table-filters">
-            <div class="filter-group">
-              <input type="date" class="filter-input" id="canteen-date">
-              <select class="filter-input" id="canteen-result-filter">
-                <option value="">All results</option>
-                <option value="ACCEPTED">Accepted</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-              <select class="filter-input" id="canteen-type-filter" aria-label="Filter person type">
-                <option value="">All types</option>
-                <option value="ASSOCIATE">Associate</option>
-                <option value="VISITOR">Visitor</option>
-                <option value="UNKNOWN">Unknown</option>
-              </select>
-              <select class="filter-input" id="canteen-meal-filter" aria-label="Filter meal type">
-                <option value="">All meals</option>
-                <option value="Breakfast">Breakfast</option>
-                <option value="Lunch">Lunch</option>
-                <option value="Supper">Supper</option>
-                <option value="Dinner">Dinner</option>
-              </select>
+            <div class="transaction-filter-controls">
+              <div class="transaction-date-filter" data-transaction-date-filter="canteen" data-today="{{ today }}">
+                <label for="canteen-date-mode">Date</label>
+                <select class="filter-input" id="canteen-date-mode">
+                  <option value="today" selected>Today (Default)</option>
+                  <option value="yesterday">Yesterday</option>
+                  <option value="custom_range">Custom Range</option>
+                  <option value="day">Day</option>
+                  <option value="month">Month</option>
+                </select>
+                <div class="transaction-date-fields" data-date-filter-fields="canteen" data-date-mode="custom_range" hidden>
+                  <label for="canteen-start-date">Start Date<input type="date" class="filter-input" id="canteen-start-date"></label>
+                  <label for="canteen-end-date">End Date<input type="date" class="filter-input" id="canteen-end-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="canteen" data-date-mode="day" hidden>
+                  <label for="canteen-selected-date">Date<input type="date" class="filter-input" id="canteen-selected-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="canteen" data-date-mode="month" hidden>
+                  <label for="canteen-month">Month<select class="filter-input" id="canteen-month">
+                    <option value="1">January</option><option value="2">February</option>
+                    <option value="3">March</option><option value="4">April</option>
+                    <option value="5">May</option><option value="6">June</option>
+                    <option value="7">July</option><option value="8">August</option>
+                    <option value="9">September</option><option value="10">October</option>
+                    <option value="11">November</option><option value="12">December</option>
+                  </select></label>
+                  <label for="canteen-year">Year<input type="number" class="filter-input" id="canteen-year" min="1" max="9999" step="1"></label>
+                </div>
+              </div>
+              <div class="filter-group">
+                <input type="search" class="filter-input" id="canteen-person-search" placeholder="Search Person ID" aria-label="Search by person ID">
+                <select class="filter-input" id="canteen-result-filter">
+                  <option value="">All results</option>
+                  <option value="ACCEPTED">Accepted</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+                <select class="filter-input" id="canteen-type-filter" aria-label="Filter person type">
+                  <option value="">All types</option>
+                  <option value="ASSOCIATE">Associate</option>
+                  <option value="VISITOR">Visitor</option>
+                  <option value="UNKNOWN">Unknown</option>
+                </select>
+                <select class="filter-input" id="canteen-meal-filter" aria-label="Filter meal type">
+                  <option value="">All meals</option>
+                  <option value="Breakfast">Breakfast</option>
+                  <option value="Lunch">Lunch</option>
+                  <option value="Supper">Supper</option>
+                  <option value="Dinner">Dinner</option>
+                </select>
+              </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="canteen-filter-reset" type="button">Reset filters</button>
+            <div class="transaction-filter-actions">
+              <span class="transaction-filter-period" id="canteen-applied-period" aria-live="polite">Applied period: Today ({{ today }})</span>
+              <button class="btn btn-primary btn-sm" id="canteen-apply-date" type="button">Apply</button>
+              <button class="btn btn-secondary btn-sm" id="canteen-filter-reset" type="button">Reset</button>
+              <div class="transaction-filter-error" id="canteen-date-error" role="alert" hidden></div>
+            </div>
           </div>
           <div class="stats-row stats-4" id="canteen-counts" style="padding:14px 16px 0;margin-bottom:0"></div>
           <div class="table-wrap">
@@ -577,6 +647,6 @@
 
 </div><!-- /shell -->
 
-<script src="{% static 'webapp/app.js' %}?v=20261207-1" defer></script>
+<script src="{% static 'webapp/app.js' %}?v=20261208-2" defer></script>
 </body>
 </html>

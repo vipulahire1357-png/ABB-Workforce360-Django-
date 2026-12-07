@@ -466,6 +466,18 @@ img { display: block; max-width: 100%; }
   color: var(--text-1); font-size: 12px;
 }
 .filter-input:focus { border-color: var(--abb-red); box-shadow: 0 0 0 3px var(--ring-focus); outline: none; }
+.transaction-filter-controls { display: flex; flex: 1 1 720px; flex-direction: column; gap: 10px; min-width: 0; }
+.transaction-date-filter, .transaction-date-fields, .transaction-filter-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.transaction-date-filter > label, .transaction-date-fields label {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-3); font-size: 11px; white-space: nowrap;
+}
+.transaction-date-fields[hidden], .transaction-filter-error[hidden] { display: none; }
+.transaction-filter-actions { justify-content: flex-end; }
+.transaction-filter-period { color: var(--text-3); font-size: 11px; }
+.transaction-filter-error { flex-basis: 100%; color: var(--abb-red); font-size: 12px; }
 
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; }
@@ -847,6 +859,10 @@ tr:hover td { background: var(--surface-hover); }
   .stats-3, .stats-4, .stats-5 { grid-template-columns: 1fr; }
   .table-filters { flex-direction: column; align-items: stretch; }
   .search-box { width: 100%; }
+  .transaction-filter-controls, .transaction-filter-actions { width: 100%; }
+  .transaction-filter-actions { justify-content: flex-start; }
+  .transaction-date-fields { width: 100%; }
+  .transaction-date-fields label { flex: 1 1 140px; justify-content: space-between; }
 }
 
 /* Reduced motion */

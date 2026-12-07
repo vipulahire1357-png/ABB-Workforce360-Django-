@@ -680,18 +680,141 @@
   $("#visitor-search")?.addEventListener("input", debounce(() => { visitorPage = 1; loadVisitors(); }, 250));
   $("#visitor-status")?.addEventListener("change", () => { visitorPage = 1; loadVisitors(); });
 
+  const transactionFilterIds = {
+    gate: ["gate-date-mode", "gate-start-date", "gate-end-date", "gate-selected-date", "gate-month", "gate-year",
+      "gate-person-search", "gate-result-filter", "gate-event-filter", "gate-type-filter", "gate-presence-filter"],
+    canteen: ["canteen-date-mode", "canteen-start-date", "canteen-end-date", "canteen-selected-date", "canteen-month",
+      "canteen-year", "canteen-person-search", "canteen-result-filter", "canteen-type-filter", "canteen-meal-filter"],
+  };
+  const transactionFilterStorageKeys = {
+    gate: "wf-gate-transaction-filters-v2",
+    canteen: "wf-canteen-transaction-filters",
+  };
 
-  $("#gate-filter-reset")?.addEventListener("click", () => {
-    ["#gate-date", "#gate-result-filter", "#gate-event-filter", "#gate-type-filter", "#gate-presence-filter"]
-      .forEach(selector => { $(selector).value = ""; });
-    loadGateHistory();
+  function syncDateFilterFields(prefix) {
+    const mode = $(`#${prefix}-date-mode`)?.value || "today";
+    $$(`[data-date-filter-fields="${prefix}"]`).forEach((fields) => {
+      fields.hidden = fields.dataset.dateMode !== mode;
+    });
+  }
+
+  function showDateFilterError(prefix, message = "") {
+    const error = $(`#${prefix}-date-error`);
+    if (!error) return;
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  function initializeTransactionDateFilter(prefix) {
+    const root = $(`[data-transaction-date-filter="${prefix}"]`);
+    if (!root) return;
+    const today = root.dataset.today;
+    $(`#${prefix}-date-mode`).value = "today";
+    $(`#${prefix}-selected-date`).value = today;
+    $(`#${prefix}-month`).value = String(Number(today.slice(5, 7)));
+    $(`#${prefix}-year`).value = today.slice(0, 4);
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(transactionFilterStorageKeys[prefix]) || "{}");
+      for (const id of transactionFilterIds[prefix]) {
+        const control = $(`#${id}`);
+        if (control && typeof saved[id] === "string") control.value = saved[id];
+      }
+    } catch {}
+    syncDateFilterFields(prefix);
+  }
+
+  function saveTransactionFilterState(prefix) {
+    const state = {};
+    transactionFilterIds[prefix].forEach((id) => {
+      const control = $(`#${id}`);
+      if (control) state[id] = control.value;
+    });
+    try { sessionStorage.setItem(transactionFilterStorageKeys[prefix], JSON.stringify(state)); } catch {}
+  }
+
+  function buildTransactionDateParams(prefix) {
+    const mode = $(`#${prefix}-date-mode`)?.value || "today";
+    const params = new URLSearchParams({ date_mode: mode });
+    if (mode === "custom_range") {
+      const start = $(`#${prefix}-start-date`).value;
+      const end = $(`#${prefix}-end-date`).value;
+      if (!start || !end) return { params, error: "Select both a Start Date and an End Date." };
+      if (end < start) return { params, error: "End Date must be the same as or later than Start Date." };
+      params.set("start_date", start);
+      params.set("end_date", end);
+    } else if (mode === "day") {
+      const selected = $(`#${prefix}-selected-date`).value;
+      if (!selected) return { params, error: "Select a date." };
+      params.set("selected_date", selected);
+    } else if (mode === "month") {
+      const month = $(`#${prefix}-month`).value;
+      const year = $(`#${prefix}-year`).value;
+      if (!month || !year || !Number.isInteger(Number(year)) || Number(year) < 1 || Number(year) > 9999) {
+        return { params, error: "Select a valid month and year." };
+      }
+      params.set("month", month);
+      params.set("year", year);
+    } else if (mode !== "today" && mode !== "yesterday") {
+      return { params, error: "Select a valid date filter option." };
+    }
+    return { params, error: "" };
+  }
+
+  function appliedDatePeriod(prefix) {
+    const mode = $(`#${prefix}-date-mode`).value;
+    const root = $(`[data-transaction-date-filter="${prefix}"]`);
+    const today = root.dataset.today;
+    if (mode === "today") return `Today (${today})`;
+    if (mode === "yesterday") {
+      const [year, month, day] = today.split("-").map(Number);
+      const yesterday = new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
+      return `Yesterday (${yesterday})`;
+    }
+    if (mode === "custom_range") return `${$(`#${prefix}-start-date`).value} – ${$(`#${prefix}-end-date`).value}`;
+    if (mode === "day") return `Day (${$(`#${prefix}-selected-date`).value})`;
+    const monthName = $(`#${prefix}-month`).selectedOptions[0]?.textContent || "Month";
+    return `${monthName} ${$(`#${prefix}-year`).value}`;
+  }
+
+  function setAppliedDatePeriod(prefix) {
+    const period = $(`#${prefix}-applied-period`);
+    if (period) period.textContent = `Applied period: ${appliedDatePeriod(prefix)}`;
+  }
+
+  ["gate", "canteen"].forEach((prefix) => {
+    initializeTransactionDateFilter(prefix);
+    $(`#${prefix}-date-mode`)?.addEventListener("change", () => {
+      syncDateFilterFields(prefix);
+      showDateFilterError(prefix);
+    });
+    $(`#${prefix}-apply-date`)?.addEventListener("click", () => {
+      if (prefix === "gate") loadGateHistory();
+      else loadCanteenTransactions();
+    });
   });
-  $("#canteen-filter-reset")?.addEventListener("click", () => {
-    ["#canteen-date", "#canteen-result-filter", "#canteen-type-filter", "#canteen-meal-filter"]
-      .forEach(selector => { const el = $(selector); if (el) el.value = ""; });
-    loadCanteenTransactions();
-  });
-  $("#gate-date")?.addEventListener("change", loadGateHistory);
+
+  function resetTransactionFilters(prefix) {
+    const root = $(`[data-transaction-date-filter="${prefix}"]`);
+    $(`#${prefix}-date-mode`).value = "today";
+    $(`#${prefix}-start-date`).value = "";
+    $(`#${prefix}-end-date`).value = "";
+    $(`#${prefix}-selected-date`).value = root.dataset.today;
+    $(`#${prefix}-month`).value = String(Number(root.dataset.today.slice(5, 7)));
+    $(`#${prefix}-year`).value = root.dataset.today.slice(0, 4);
+    transactionFilterIds[prefix].slice(6).forEach((id) => {
+      const control = $(`#${id}`);
+      if (control) control.value = "";
+    });
+    syncDateFilterFields(prefix);
+    showDateFilterError(prefix);
+    if (prefix === "gate") loadGateHistory();
+    else loadCanteenTransactions();
+  }
+
+  $("#gate-filter-reset")?.addEventListener("click", () => resetTransactionFilters("gate"));
+  $("#canteen-filter-reset")?.addEventListener("click", () => resetTransactionFilters("canteen"));
+  $("#gate-person-search")?.addEventListener("input", debounce(loadGateHistory, 250));
+  $("#canteen-person-search")?.addEventListener("input", debounce(loadCanteenTransactions, 250));
   $("#gate-result-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-event-filter")?.addEventListener("change", loadGateHistory);
   $("#gate-type-filter")?.addEventListener("change", loadGateHistory);
@@ -980,17 +1103,21 @@
 
   async function loadGateHistory() {
     try {
+      const dateFilter = buildTransactionDateParams("gate");
+      showDateFilterError("gate", dateFilter.error);
+      if (dateFilter.error) return;
       const q = new URLSearchParams({ page: "1", page_size: "100" });
-      const d = $("#gate-date")?.value, r = $("#gate-result-filter")?.value;
+      dateFilter.params.forEach((value, key) => q.set(key, value));
+      const r = $("#gate-result-filter")?.value;
       const eventType = $("#gate-event-filter")?.value, personType = $("#gate-type-filter")?.value;
       const presence = $("#gate-presence-filter")?.value;
-      if (d) q.set("event_date", d);
+      const personId = $("#gate-person-search")?.value.trim();
+      if (personId) q.set("person_id", personId);
       if (r) q.set("result", r);
       if (eventType) q.set("event_type", eventType);
       if (personType) q.set("person_type", personType);
       if (presence) q.set("presence", presence);
-      const reportQuery = new URLSearchParams();
-      if (d) reportQuery.set("report_date", d);
+      const reportQuery = new URLSearchParams(dateFilter.params);
       const [data, report] = await Promise.all([
         api(`/api/gate/transactions?${q}`),
         api(`/api/gate/report?${reportQuery}`),
@@ -1003,6 +1130,8 @@
         makeStatCard("Associates Inside", report.estimated_associates_inside ?? report.estimated_workers_inside, "red"),
         makeStatCard("Visitors Inside", report.estimated_visitors_inside, "blue"),
       );
+      saveTransactionFilterState("gate");
+      setAppliedDatePeriod("gate");
     } catch (e) { notice(e.message, true); }
   }
 
@@ -1249,18 +1378,22 @@
 
   async function loadCanteenTransactions() {
     try {
+      const dateFilter = buildTransactionDateParams("canteen");
+      showDateFilterError("canteen", dateFilter.error);
+      if (dateFilter.error) return;
       const q = new URLSearchParams({ page: "1", page_size: "100" });
-      const dateVal = $("#canteen-date")?.value;
+      dateFilter.params.forEach((value, key) => q.set(key, value));
       const resultVal = $("#canteen-result-filter")?.value;
       const personType = $("#canteen-type-filter")?.value;
       const mealType = $("#canteen-meal-filter")?.value;
-      if (dateVal) q.set("business_date", dateVal);
+      const personId = $("#canteen-person-search")?.value.trim();
+      if (personId) q.set("person_id", personId);
       if (resultVal) q.set("result", resultVal);
       if (personType) q.set("person_type", personType);
       if (mealType) q.set("meal_type", mealType);
       const data = await api(`/api/canteen/transactions?${q}`);
       renderCanteenTableRows("#canteen-transaction-rows", data.items);
-      const day = await api(`/api/canteen/report${dateVal ? `?report_date=${encodeURIComponent(dateVal)}` : ""}`);
+      const day = await api(`/api/canteen/report?${dateFilter.params}`);
       const counts = $("#canteen-counts");
       if (counts) {
         counts.replaceChildren(
@@ -1270,6 +1403,8 @@
           makeStatCard("Visitors Had Meals", day.unique_visitors, "orange"),
         );
       }
+      saveTransactionFilterState("canteen");
+      setAppliedDatePeriod("canteen");
     } catch (e) { notice(e.message, true); }
   }
 
