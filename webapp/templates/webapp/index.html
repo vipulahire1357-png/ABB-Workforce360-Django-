@@ -309,8 +309,6 @@
             Register Visitor
           </button>
         </div>
-        <div class="stats-row stats-3" id="visitor-counts"></div>
-
         <!-- Visitor Registration Panel (inline collapsible) -->
         <div class="panel registration-panel" id="visitor-register-panel" hidden style="max-width:920px;margin-bottom:24px">
           <div class="registration-panel-header" id="visitor-register-close">
@@ -382,20 +380,56 @@
 
         <div class="panel">
           <div class="table-filters">
-            <div class="filter-group">
-              <div class="search-box">
-                <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
-                <input id="visitor-search" placeholder="Search by contact number…" type="search">
+            <div class="transaction-filter-controls">
+              <div class="transaction-date-filter" data-transaction-date-filter="visitor" data-today="{{ today }}">
+                <label for="visitor-date-mode">Date</label>
+                <select class="filter-input" id="visitor-date-mode">
+                  <option value="today" selected>Today (Default)</option>
+                  <option value="yesterday">Yesterday</option>
+                  <option value="custom_range">Custom Range</option>
+                  <option value="day">Day</option>
+                  <option value="month">Month</option>
+                </select>
+                <div class="transaction-date-fields" data-date-filter-fields="visitor" data-date-mode="custom_range" hidden>
+                  <label for="visitor-start-date">Start Date<input type="date" class="filter-input" id="visitor-start-date"></label>
+                  <label for="visitor-end-date">End Date<input type="date" class="filter-input" id="visitor-end-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="visitor" data-date-mode="day" hidden>
+                  <label for="visitor-selected-date">Date<input type="date" class="filter-input" id="visitor-selected-date"></label>
+                </div>
+                <div class="transaction-date-fields" data-date-filter-fields="visitor" data-date-mode="month" hidden>
+                  <label for="visitor-month">Month<select class="filter-input" id="visitor-month">
+                    <option value="1">January</option><option value="2">February</option>
+                    <option value="3">March</option><option value="4">April</option>
+                    <option value="5">May</option><option value="6">June</option>
+                    <option value="7">July</option><option value="8">August</option>
+                    <option value="9">September</option><option value="10">October</option>
+                    <option value="11">November</option><option value="12">December</option>
+                  </select></label>
+                  <label for="visitor-year">Year<input type="number" class="filter-input" id="visitor-year" min="1" max="9999" step="1"></label>
+                </div>
               </div>
-              <select class="filter-input" id="visitor-status">
-                <option value="">All statuses</option>
-                <option value="Active" selected>Active</option>
-                <option>Inactive</option>
-              </select>
+              <div class="filter-group">
+                <div class="search-box">
+                  <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
+                  <input id="visitor-search" placeholder="Search by contact number…" type="search">
+                </div>
+                <select class="filter-input" id="visitor-status" aria-label="Filter visitor status">
+                  <option value="" selected>All statuses</option>
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
             </div>
-
-            <button class="btn btn-secondary btn-sm" data-refresh="visitors">Refresh</button>
+            <div class="transaction-filter-actions">
+              <span class="transaction-filter-period" id="visitor-applied-period" aria-live="polite">Applied period: Today ({{ today }})</span>
+              <button class="btn btn-primary btn-sm" id="visitor-apply-date" type="button">Apply</button>
+              <button class="btn btn-secondary btn-sm" id="visitor-filter-reset" type="button">Reset</button>
+              <button class="btn btn-secondary btn-sm" data-refresh="visitors" type="button">Refresh</button>
+              <div class="transaction-filter-error" id="visitor-date-error" role="alert" hidden></div>
+            </div>
           </div>
+          <div class="stats-row stats-3" id="visitor-counts" style="padding:14px 16px 0;margin-bottom:0"></div>
           <div class="table-wrap">
             <table>
               <thead>

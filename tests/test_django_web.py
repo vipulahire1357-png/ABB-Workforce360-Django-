@@ -1,6 +1,6 @@
 """Django adapter tests use an isolated in-memory domain database."""
 import json
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
 import os
 
@@ -17,7 +17,6 @@ from backend import db as dbmod
 from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt, AssociateQrCredentialEvent
 from backend.services.identity import encrypt_aadhaar, decrypt_associate_qr_token, resolve_associate_qr
 from backend.services.timezone import now_local
-from datetime import date
 
 
 @override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
@@ -559,25 +558,82 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual(len(second.json()["items"]), 1)
         self.assertEqual(second.json()["items"][0]["joining_date"], "2026-01-01")
 
-    def test_visitors_default_to_active_and_contact_search_paginates_by_registration_time(self):
+    def test_visitors_default_to_today_all_statuses_and_contact_search_paginates_by_registration_time(self):
         now = now_local()
+        today = now.date()
         with dbmod.SessionLocal() as db:
-            for suffix, registered, status in (("1", now - timedelta(days=2), "Active"),
-                                                ("2", now, "Active"),
-                                                ("3", now - timedelta(days=1), "Inactive")):
+            visitors = (
+                ("1", now - timedelta(days=2), "Active"),
+                ("2", datetime.combine(today, time.min, tzinfo=now.tzinfo), "Active"),
+                ("3", now, "Inactive"),
+                ("4", datetime.combine(today - timedelta(days=1), time.max, tzinfo=now.tzinfo), "Inactive"),
+            )
+            for suffix, registered, status in visitors:
                 db.add(Visitor(visitor_no=f"V-S{suffix}", visitor_id=f"WFV-SORT{suffix}", name=f"Visitor {suffix}",
                     company_name="Example", location="Site", host="Host", purpose="Visit", contact_no=f"98765432{suffix}1",
                     aadhaar_last4="9012", registration_timestamp=registered, expiration_timestamp=now + timedelta(days=1),
                     status=status))
             db.commit()
         self.login("gate-user", "gate-password-long")
-        first = self.client.get("/api/visitors?contact_no=98765432&page=1&page_size=1")
-        second = self.client.get("/api/visitors?contact_no=98765432&page=2&page_size=1")
+        first = self.client.get("/api/visitors?page=1&page_size=1")
+        second = self.client.get("/api/visitors?page=2&page_size=1")
         self.assertEqual(first.status_code, 200)
         self.assertEqual(first.json()["total"], 2)
-        self.assertEqual(first.json()["items"][0]["visitor_id"], "WFV-SORT2")
-        self.assertEqual(second.json()["items"][0]["visitor_id"], "WFV-SORT1")
-        self.assertTrue(all(item["status"] == "Active" for item in first.json()["items"] + second.json()["items"]))
+        self.assertEqual(first.json()["total_visitors"], 2)
+        self.assertEqual(first.json()["active"], 1)
+        self.assertEqual(first.json()["inactive"], 1)
+        self.assertEqual(first.json()["items"][0]["visitor_id"], "WFV-SORT3")
+        self.assertEqual(second.json()["items"][0]["visitor_id"], "WFV-SORT2")
+
+        active = self.client.get("/api/visitors?contact_no=9876543221&status=Active&page_size=5")
+        self.assertEqual(active.json()["total"], 1)
+        self.assertEqual(active.json()["total_visitors"], 2)
+        self.assertEqual(active.json()["items"][0]["visitor_id"], "WFV-SORT2")
+
+        yesterday = (today - timedelta(days=1)).isoformat()
+        inactive = self.client.get(f"/api/visitors?date_mode=yesterday&status=Inactive&selected_date={yesterday}")
+        self.assertEqual(inactive.status_code, 200)
+        self.assertEqual(inactive.json()["total"], 1)
+        self.assertEqual(inactive.json()["items"][0]["visitor_id"], "WFV-SORT4")
+
+        invalid_range = self.client.get(
+            f"/api/visitors?date_mode=custom_range&start_date={today.isoformat()}&end_date={yesterday}"
+        )
+        self.assertEqual(invalid_range.status_code, 422)
+        self.assertIn("same as or later", invalid_range.json()["detail"])
+
+    def test_visitor_date_filter_supports_custom_range_day_and_leap_february(self):
+        tz = now_local().tzinfo
+        now = now_local()
+        records = (
+            ("FEB-FIRST", datetime(2024, 2, 1, 0, 0, tzinfo=tz)),
+            ("FEB-LEAP", datetime(2024, 2, 29, 23, 59, 59, 999999, tzinfo=tz)),
+            ("MAR-FIRST", datetime(2024, 3, 1, 0, 0, tzinfo=tz)),
+        )
+        with dbmod.SessionLocal() as db:
+            for index, (visitor_id, registered) in enumerate(records, start=1):
+                db.add(Visitor(visitor_no=f"V-{index}", visitor_id=visitor_id, name=visitor_id,
+                    company_name="Example", location="Site", host="Host", purpose="Visit", contact_no=f"900000000{index}",
+                    aadhaar_last4="9012", registration_timestamp=registered,
+                    expiration_timestamp=now + timedelta(days=1), status="Active"))
+            db.commit()
+        self.login("gate-user", "gate-password-long")
+
+        february = self.client.get("/api/visitors?date_mode=month&month=2&year=2024&page_size=10")
+        self.assertEqual(february.status_code, 200)
+        self.assertEqual({row["visitor_id"] for row in february.json()["items"]}, {"FEB-FIRST", "FEB-LEAP"})
+
+        leap_day = self.client.get("/api/visitors?date_mode=day&selected_date=2024-02-29&page_size=10")
+        self.assertEqual([row["visitor_id"] for row in leap_day.json()["items"]], ["FEB-LEAP"])
+
+        custom = self.client.get(
+            "/api/visitors?date_mode=custom_range&start_date=2024-02-29&end_date=2024-03-01&page_size=10"
+        )
+        self.assertEqual({row["visitor_id"] for row in custom.json()["items"]}, {"FEB-LEAP", "MAR-FIRST"})
+        contact = self.client.get(
+            "/api/visitors?date_mode=month&month=2&year=2024&contact_no=9000000002&page_size=10"
+        )
+        self.assertEqual([row["visitor_id"] for row in contact.json()["items"]], ["FEB-LEAP"])
 
     def test_gate_and_canteen_histories_sort_by_scan_timestamp_across_pages(self):
         now = now_local()

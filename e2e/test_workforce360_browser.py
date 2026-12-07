@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -38,9 +38,10 @@ def browser_server(tmp_path_factory):
     )
     subprocess.run([sys.executable, "-m", "backend.migrations.cli", "upgrade"], cwd=ROOT, env=env, check=True)
     from backend.models import Admin, Associate, Visitor
+    from backend.services.timezone import now_local
 
     engine = create_engine(env["WIR_DATABASE_URL"])
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = now_local()
     with Session(engine) as db:
         db.add_all(
             [
@@ -174,6 +175,23 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         assert "Browser Inactive Visitor" not in visitor_rows
         page.locator("#visitor-search").fill("9000000005")
         page.wait_for_function("document.querySelectorAll('#visitor-rows tr').length === 1")
+        assert "Browser Active Visitor" in page.locator("#visitor-rows").inner_text()
+        assert page.locator("#visitor-date-mode").input_value() == "today"
+        page.locator("#visitor-search").fill("")
+        page.locator("#visitor-date-mode").select_option("yesterday")
+        page.locator("#visitor-apply-date").click()
+        page.wait_for_function(
+            "document.querySelector('#visitor-applied-period').innerText.includes('Yesterday (')"
+        )
+        assert "Browser Inactive Visitor" in page.locator("#visitor-rows").inner_text()
+        page.reload()
+        page.locator("#visitor-date-mode").wait_for()
+        assert page.locator("#visitor-date-mode").input_value() == "yesterday"
+        page.locator("#visitor-filter-reset").click()
+        page.wait_for_function(
+            "document.querySelector('#visitor-applied-period').innerText.includes('Today (')"
+        )
+        assert "Today (" in page.locator("#visitor-applied-period").inner_text()
         assert "Browser Active Visitor" in page.locator("#visitor-rows").inner_text()
 
         page.locator('[data-page="gate-scanner"]').click()

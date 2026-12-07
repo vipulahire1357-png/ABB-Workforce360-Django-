@@ -693,10 +693,13 @@
       "gate-person-search", "gate-result-filter", "gate-event-filter", "gate-type-filter", "gate-presence-filter"],
     canteen: ["canteen-date-mode", "canteen-start-date", "canteen-end-date", "canteen-selected-date", "canteen-month",
       "canteen-year", "canteen-person-search", "canteen-result-filter", "canteen-type-filter", "canteen-meal-filter"],
+    visitor: ["visitor-date-mode", "visitor-start-date", "visitor-end-date", "visitor-selected-date", "visitor-month",
+      "visitor-year", "visitor-search", "visitor-status"],
   };
   const transactionFilterStorageKeys = {
     gate: "wf-gate-transaction-filters-v2",
     canteen: "wf-canteen-transaction-filters",
+    visitor: "wf-visitor-management-filters",
   };
 
   function syncDateFilterFields(prefix) {
@@ -789,7 +792,7 @@
     if (period) period.textContent = `Applied period: ${appliedDatePeriod(prefix)}`;
   }
 
-  ["gate", "canteen"].forEach((prefix) => {
+  ["gate", "canteen", "visitor"].forEach((prefix) => {
     initializeTransactionDateFilter(prefix);
     $(`#${prefix}-date-mode`)?.addEventListener("change", () => {
       syncDateFilterFields(prefix);
@@ -797,7 +800,8 @@
     });
     $(`#${prefix}-apply-date`)?.addEventListener("click", () => {
       if (prefix === "gate") loadGateHistory();
-      else loadCanteenTransactions();
+      else if (prefix === "canteen") loadCanteenTransactions();
+      else { visitorPage = 1; loadVisitors(); }
     });
   });
 
@@ -816,11 +820,13 @@
     syncDateFilterFields(prefix);
     showDateFilterError(prefix);
     if (prefix === "gate") loadGateHistory();
-    else loadCanteenTransactions();
+    else if (prefix === "canteen") loadCanteenTransactions();
+    else { visitorPage = 1; loadVisitors(); }
   }
 
   $("#gate-filter-reset")?.addEventListener("click", () => resetTransactionFilters("gate"));
   $("#canteen-filter-reset")?.addEventListener("click", () => resetTransactionFilters("canteen"));
+  $("#visitor-filter-reset")?.addEventListener("click", () => resetTransactionFilters("visitor"));
   $("#gate-person-search")?.addEventListener("input", debounce(loadGateHistory, 250));
   $("#canteen-person-search")?.addEventListener("input", debounce(loadCanteenTransactions, 250));
   $("#gate-result-filter")?.addEventListener("change", loadGateHistory);
@@ -1240,20 +1246,26 @@
   /* ---- Visitors ---- */
   async function loadVisitors() {
     try {
+      const dateFilter = buildTransactionDateParams("visitor");
+      showDateFilterError("visitor", dateFilter.error);
+      if (dateFilter.error) return;
       const q = new URLSearchParams({ page: String(visitorPage), page_size: String(listPageSize) });
+      dateFilter.params.forEach((value, key) => q.set(key, value));
       const contact = $("#visitor-search")?.value.trim();
-      const status = $("#visitor-status")?.value ?? "Active";
+      const status = $("#visitor-status")?.value ?? "";
       if (contact) q.set("contact_no", contact);
-      q.set("status", status);
+      if (status) q.set("status", status);
       const data = await api(`/api/visitors?${q}`);
       const counts = $("#visitor-counts");
       if (counts) {
         counts.replaceChildren(
-          makeStatCard("Total Visitors", data.total),
-          makeStatCard("Active Today", data.active, "green"),
-          makeStatCard("Expired / Inactive", data.inactive),
+          makeStatCard("Total Visitors", data.total_visitors ?? data.total),
+          makeStatCard("Active Visitors", data.active, "green"),
+          makeStatCard("Inactive Visitors", data.inactive),
         );
       }
+      saveTransactionFilterState("visitor");
+      setAppliedDatePeriod("visitor");
       renderPagination("#visitor-page", visitorPage, data.total, listPageSize, (p) => { visitorPage = p; loadVisitors(); });
       if (!data.items.length) {
         setRows("#visitor-rows", []);

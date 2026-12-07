@@ -1012,22 +1012,44 @@ def visitors(request):
                 logger.error("Visitor registration failed (%s)", type(exc).__name__)
                 return api_error("Registration could not be completed", 409)
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
+        date_bounds = _transaction_date_bounds(request.GET, default_today=True)
+        start_date, end_date = date_bounds
+        local_start = datetime.combine(start_date, time.min, tzinfo=site_tz())
+        try:
+            end_exclusive_date = end_date + timedelta(days=1)
+            local_end = datetime.combine(end_exclusive_date, time.min, tzinfo=site_tz())
+        except OverflowError:
+            # DateTime's maximum value is a safe exclusive sentinel for year 9999.
+            local_end = datetime.max.replace(tzinfo=site_tz())
+
+        # SQLite stores the site-local wall-clock timestamp without the UTC offset.
+        # SQLAlchemy binds these aware local boundaries using that same convention.
+        date_clause = (
+            Visitor.registration_timestamp >= local_start,
+            Visitor.registration_timestamp < local_end,
+        )
         expire_stale_visitors(db)
-        stmt = select(Visitor)
+        stmt = select(Visitor).where(*date_clause)
         contact_no = re.sub(r"[\s()+-]", "", request.GET.get("contact_no", ""))[:15]
         if contact_no:
             stmt = stmt.where(Visitor.contact_no.ilike(f"%{contact_no}%"))
         if request.GET.get("name"):
             stmt = stmt.where(Visitor.name.ilike(f"%{request.GET['name'][:100]}%"))
-        status = request.GET.get("status", "Active")
+        status = request.GET.get("status", "")
         if status:
             stmt = stmt.where(Visitor.status == status)
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         rows = db.scalars(stmt.order_by(Visitor.registration_timestamp.desc().nulls_last(), Visitor.id.desc()).offset((page - 1) * size).limit(size)).all()
-        active = db.scalar(select(func.count()).select_from(Visitor).where(Visitor.status == "Active")) or 0
-        inactive = db.scalar(select(func.count()).select_from(Visitor).where(Visitor.status == "Inactive")) or 0
+        period_counts = db.execute(select(
+            func.count(Visitor.id).label("total_visitors"),
+            func.sum(case((Visitor.status == "Active", 1), else_=0)).label("active"),
+            func.sum(case((Visitor.status == "Inactive", 1), else_=0)).label("inactive"),
+        ).where(*date_clause)).one()
         return JsonResponse({"items": [serialize_visitor(v) for v in rows], "page": page, "page_size": size,
-            "total": total, "active": active, "inactive": inactive})
+            "total": total, "total_visitors": period_counts.total_visitors or 0,
+            "active": period_counts.active or 0, "inactive": period_counts.inactive or 0})
+    except TransactionDateFilterError as exc:
+        return api_error(str(exc), 422)
     except ValueError:
         return api_error("Invalid pagination", 422)
     finally:
