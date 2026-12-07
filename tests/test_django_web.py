@@ -517,6 +517,71 @@ class DjangoWebAdapterTests(SimpleTestCase):
         canteen = self.client.get("/api/canteen/transactions?page=1&page_size=1")
         self.assertEqual(canteen.json()["items"][0]["person_id"], "WFQ-C2")
 
+    def test_scanner_activity_is_limited_to_configured_local_date(self):
+        today = now_local()
+        dates = ((-1, "YESTERDAY"), (0, "TODAY"), (1, "TOMORROW"))
+        with dbmod.SessionLocal() as db:
+            for offset, suffix in dates:
+                scanned = today + timedelta(days=offset)
+                target_date = scanned.date()
+                db.add(
+                    GateTransaction(
+                        event_date=target_date,
+                        scan_timestamp=scanned,
+                        person_id=f"GATE-{suffix}",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=f"GATE-{suffix}",
+                        validation_result="ACCEPTED",
+                    )
+                )
+                db.add(
+                    CanteenTransaction(
+                        person_id=f"CANTEEN-{suffix}",
+                        person_type="ASSOCIATE",
+                        business_date=target_date,
+                        scan_timestamp=scanned,
+                        scan_result="ACCEPTED",
+                    )
+                )
+            db.commit()
+
+        self.login("gate-user", "gate-password-long")
+        gate_feed = self.client.get("/api/gate/transactions?today_only=1&page=1&page_size=10")
+        self.assertEqual(gate_feed.status_code, 200)
+        self.assertEqual({row["person_id"] for row in gate_feed.json()["items"]}, {"GATE-TODAY"})
+        gate_conflicting_date = self.client.get(
+            f"/api/gate/transactions?today_only=1&event_date={(today.date() - timedelta(days=1)).isoformat()}"
+        )
+        self.assertEqual({row["person_id"] for row in gate_conflicting_date.json()["items"]}, {"GATE-TODAY"})
+        gate_history = self.client.get("/api/gate/transactions?page=1&page_size=10")
+        self.assertEqual(
+            {row["person_id"] for row in gate_history.json()["items"]},
+            {f"GATE-{suffix}" for _, suffix in dates},
+        )
+
+        self.login("canteen-user", "canteen-password-long")
+        canteen_feed = self.client.get("/api/canteen/transactions?today_only=1&page=1&page_size=10")
+        self.assertEqual(canteen_feed.status_code, 200)
+        self.assertEqual({row["person_id"] for row in canteen_feed.json()["items"]}, {"CANTEEN-TODAY"})
+        canteen_conflicting_date = self.client.get(
+            f"/api/canteen/transactions?today_only=1&business_date={(today.date() + timedelta(days=1)).isoformat()}"
+        )
+        self.assertEqual({row["person_id"] for row in canteen_conflicting_date.json()["items"]}, {"CANTEEN-TODAY"})
+        canteen_history = self.client.get("/api/canteen/transactions?page=1&page_size=10")
+        self.assertEqual(
+            {row["person_id"] for row in canteen_history.json()["items"]},
+            {f"CANTEEN-{suffix}" for _, suffix in dates},
+        )
+
+    def test_scanner_activity_headings_are_standardized(self):
+        self.login()
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertEqual(html.count("Today's Activity"), 2)
+        self.assertNotIn("Today's Scans", html)
+
     def test_canteen_uses_person_id_column_default_and_report_filters(self):
         from sqlalchemy import inspect, text
         from backend.models import CanteenTransaction as CanteenModel

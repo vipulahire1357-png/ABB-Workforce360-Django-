@@ -585,7 +585,9 @@ def gate_history(request):
     try:
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
         stmt = select(GateTransaction)
-        if request.GET.get("event_date"):
+        if request.GET.get("today_only") == "1":
+            stmt = stmt.where(GateTransaction.event_date == today_local())
+        elif request.GET.get("event_date"):
             stmt = stmt.where(GateTransaction.event_date == date.fromisoformat(request.GET["event_date"]))
         if request.GET.get("person_type"):
             pt = request.GET["person_type"].upper()
@@ -851,7 +853,9 @@ def canteen_history(request):
     try:
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
         stmt = select(CanteenTransaction)
-        if request.GET.get("business_date"):
+        if request.GET.get("today_only") == "1":
+            stmt = stmt.where(CanteenTransaction.business_date == today_local())
+        elif request.GET.get("business_date"):
             stmt = stmt.where(CanteenTransaction.business_date == date.fromisoformat(request.GET["business_date"]))
         person_id = request.GET.get("person_id") or request.GET.get("worker_id")
         if person_id:

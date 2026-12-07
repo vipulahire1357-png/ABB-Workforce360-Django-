@@ -973,7 +973,7 @@
   /* ---- Gate ---- */
   async function loadGateRecent() {
     try {
-      const data = await api("/api/gate/transactions?page=1&page_size=10");
+      const data = await api("/api/gate/transactions?today_only=1&page=1&page_size=10");
       renderGateFeed("#gate-recent", data.items);
     } catch (e) { notice(e.message, true); }
   }
@@ -1242,7 +1242,7 @@
   /* ---- Canteen ---- */
   async function loadCanteenRecent() {
     try {
-      const data = await api("/api/canteen/transactions?page=1&page_size=10");
+      const data = await api("/api/canteen/transactions?today_only=1&page=1&page_size=10");
       renderCanteenFeed("#canteen-recent", data.items);
     } catch (e) { notice(e.message, true); }
   }
