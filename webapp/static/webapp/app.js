@@ -176,6 +176,7 @@
   function downloadPdf(url, filename) {
     fetch(url, { credentials: "same-origin" })
       .then(r => {
+        if (!r.ok) throw new Error("PDF download failed");
         const cd = r.headers.get("Content-Disposition") || "";
         if (!filename) {
           const m = cd.match(/filename="?([^";\n]+)"?/i);
@@ -216,6 +217,61 @@
     const b = document.createElement("span"); b.className = `stat-value ${colorClass}`; b.textContent = value;
     d.append(s, b);
     return d;
+  }
+
+  function replaceAssociateCredentials(associate) {
+    const overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    const dialog = document.createElement("div");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-modal", "true");
+    const heading = document.createElement("h3");
+    heading.textContent = "Replace Associate ID & QR";
+    const message = document.createElement("p");
+    message.textContent = `Replace credentials for ${associate.name}? The current Associate ID and QR credential will become invalid. Historical records remain attached to this associate.`;
+    const group = document.createElement("div");
+    group.className = "form-group";
+    group.style.margin = "12px 0";
+    const label = document.createElement("label");
+    label.className = "form-label";
+    label.textContent = "Replacement reason";
+    const reason = document.createElement("select");
+    reason.className = "form-input";
+    reason.setAttribute("aria-label", "Replacement reason");
+    ["Lost ID Card", "Damaged ID Card", "QR Compromised", "Other"].forEach(value => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      reason.append(option);
+    });
+    label.append(reason);
+    group.append(label);
+    const actions = document.createElement("div");
+    actions.className = "confirm-actions";
+    const cancel = mkButton("Cancel", "btn btn-secondary", () => overlay.remove());
+    const confirm = mkButton("Replace ID & QR", "btn btn-danger", async () => {
+      confirm.disabled = true;
+      try {
+        const result = await api(`/api/associates/${encodeURIComponent(associate.associate_id)}/qr-credential`, {
+          method: "POST",
+          body: JSON.stringify({ action: "replace", reason: reason.value }),
+        });
+        overlay.remove();
+        notice(result.message || "Associate credentials replaced.");
+        await loadAssociates();
+        downloadPdf(`/api/associates/${encodeURIComponent(result.associate_id)}/id-card`);
+      } catch (error) {
+        confirm.disabled = false;
+        notice(error.message || "Credential replacement failed.", true);
+      }
+    });
+    actions.append(cancel, confirm);
+    dialog.append(heading, message, group, actions);
+    overlay.append(dialog);
+    document.body.append(overlay);
+    overlay.addEventListener("click", event => { if (event.target === overlay) overlay.remove(); });
+    reason.focus();
   }
 
   async function loadAllAssociates() {
@@ -973,25 +1029,15 @@
         const actions = document.createElement("td");
         actions.className = "cell-actions";
         actions.append(mkLink("ID Card", `/api/associates/${encodeURIComponent(a.associate_id)}/id-card`));
-        actions.append(mkButton("Regenerate QR", "btn btn-secondary btn-xs", async () => {
-          try {
-            await api(`/api/associates/${encodeURIComponent(a.associate_id)}/qr-credential`, {
-              method: "POST", body: JSON.stringify({ action: "regenerate" }),
-            });
-            await downloadPdf(`/api/associates/${encodeURIComponent(a.associate_id)}/id-card`);
-            notice(`A new QR credential was issued for ${a.name}.`);
-          } catch (e) { notice(e.message, true); }
-        }));
-        actions.append(mkButton("Revoke QR", "btn btn-secondary btn-xs", () => {
-          confirmAction("Revoke Associate QR", `Revoke the current QR credential for ${a.name}?`, "Revoke", async () => {
-            try {
-              await api(`/api/associates/${encodeURIComponent(a.associate_id)}/qr-credential`, {
-                method: "POST", body: JSON.stringify({ action: "revoke" }),
-              });
-              notice(`QR credential revoked for ${a.name}.`);
-            } catch (e) { notice(e.message, true); }
-          });
-        }));
+        const replaceCredentials = mkButton(
+          "Replace ID & QR", "btn btn-secondary btn-xs",
+          () => replaceAssociateCredentials(a),
+        );
+        if (a.status !== "Active") {
+          replaceCredentials.disabled = true;
+          replaceCredentials.title = "Activate the associate before replacing credentials.";
+        }
+        actions.append(replaceCredentials);
         actions.append(mkButton(
           a.status === "Active" ? "Deactivate" : "Activate",
           `btn btn-secondary btn-xs`,

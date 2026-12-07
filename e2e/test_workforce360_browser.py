@@ -194,7 +194,9 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         page.locator('.navitem[data-page="gate-history"]').click()
         page.locator("#gate-history-rows tr").first.wait_for()
         page.locator('.navitem[data-page="canteen-transactions"]').click()
-        page.locator("#canteen-transaction-rows").wait_for()
+        page.locator("#page-canteen-transactions").wait_for(state="visible")
+        # An empty tbody has no visible area until the first transaction exists.
+        page.locator("#canteen-transaction-rows").wait_for(state="attached")
 
         assert page.locator('.navitem[data-page="gate-scanner"]').count() == 1
         page.locator("#logout").click()
@@ -352,4 +354,15 @@ def test_dashboard_daily_activity_cards_and_date(browser_server):
         assert page.get_by_text("Recent Activity", exact=True).count() == 0
         assert page.get_by_text("Gate Entries", exact=True).count() == 0
         assert page.get_by_text("Gate Exits", exact=True).count() == 0
+
+        page.locator('.navitem[data-page="associates"]').click()
+        replace_button = page.get_by_role("button", name="Replace ID & QR").first
+        replace_button.wait_for()
+        assert page.get_by_role("button", name="Regenerate QR").count() == 0
+        assert page.get_by_role("button", name="Revoke QR").count() == 0
+        replace_button.click()
+        dialog = page.get_by_role("alertdialog")
+        assert "current Associate ID and QR credential will become invalid" in dialog.inner_text()
+        dialog.get_by_role("button", name="Cancel").click()
+        assert page.get_by_role("alertdialog").count() == 0
         browser.close()

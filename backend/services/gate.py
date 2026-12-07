@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import Associate, Visitor, GateTransaction
-from backend.services.identity import resolve_associate_qr, safe_scanned_qr_reference
+from backend.services.identity import associate_identity_ids, resolve_associate_qr, safe_scanned_qr_reference
 from backend.services.timezone import site_tz, now_local
 
 MIN_MINUTES = 10  # Minimum time between ENTRY and EXIT
@@ -43,11 +43,12 @@ def _person_visitor(v: Visitor) -> dict:
     }
 
 
-def _today_accepted(db: Session, person_id: str, event_date):
+def _today_accepted(db: Session, person_id: str, event_date, identity_ids=None):
     """Return today's ACCEPTED gate transactions for a person, ordered by time."""
+    person_ids = identity_ids or {person_id}
     return list(db.scalars(
         select(GateTransaction).where(
-            GateTransaction.person_id == person_id,
+            GateTransaction.person_id.in_(person_ids),
             GateTransaction.event_date == event_date,
             GateTransaction.validation_result == "ACCEPTED",
         ).order_by(GateTransaction.scan_timestamp.asc())
@@ -68,9 +69,9 @@ def _record(db, *, event_date, scan_ts, person_id, person_type, event_type,
 
 
 def _state_machine(db, person_id, person_type, person, qr_code,
-                   scan_ts, event_date, operator_id) -> ScanResult:
+                   scan_ts, event_date, operator_id, identity_ids=None) -> ScanResult:
     """Core ENTRY/EXIT state machine applied identically to associates and visitors."""
-    accepted = _today_accepted(db, person_id, event_date)
+    accepted = _today_accepted(db, person_id, event_date, identity_ids)
     entries = [t for t in accepted if t.event_type == "ENTRY"]
     exits = [t for t in accepted if t.event_type == "EXIT"]
 
@@ -132,7 +133,8 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
                     result="REJECTED", reason="ASSOCIATE_INACTIVE", operator_id=operator_id)
             return ScanResult(False, None, "ASSOCIATE_INACTIVE", person)
         return _state_machine(db, associate.associate_id, "ASSOCIATE", person,
-                              qr_reference, scan_ts, event_date, operator_id)
+                              qr_reference, scan_ts, event_date, operator_id,
+                              associate_identity_ids(db, associate))
 
     # --- Try visitor ---
     visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == qr_code))
@@ -190,7 +192,9 @@ def process_manual_exit(db: Session, qr_code: str, operator_id: int | None) -> S
         # Associates: manual exit allowed only after 22:00 IST
         if current_hour < 22:
             return ScanResult(False, None, "MANUAL_EXIT_NOT_AVAILABLE", person)
-        accepted = _today_accepted(db, associate.associate_id, event_date)
+        accepted = _today_accepted(
+            db, associate.associate_id, event_date, associate_identity_ids(db, associate)
+        )
         entries = [t for t in accepted if t.event_type == "ENTRY"]
         exits = [t for t in accepted if t.event_type == "EXIT"]
         if not entries:

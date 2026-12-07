@@ -2,19 +2,23 @@ import hashlib, hmac, json, re, secrets
 import logging
 from cryptography.fernet import Fernet, InvalidToken
 from backend.config import settings
-from backend.models import Associate
+from backend.models import Associate, AssociateQrCredentialEvent
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
-def new_associate_id(associate_no: str, aadhaar: str) -> str:
+def new_associate_id(associate_no: str, aadhaar: str, *, generation: int | None = None) -> str:
     """Generate a unique, stable Associate ID using HMAC-SHA256.
     
     The identifier is derived from the sequential associate number and the
-    normalized Aadhaar number using a server-side secret key.  The raw
-    Aadhaar is never exposed in the resulting identifier.
+    normalized Aadhaar number using a server-side secret key. The optional
+    generation discriminator creates a fresh stable ID for a replacement;
+    the raw Aadhaar is never exposed in the resulting identifier.
     """
-    payload = json.dumps([associate_no, re.sub(r"\s", "", aadhaar)], ensure_ascii=True, separators=(",", ":")).encode()
+    identity = [associate_no, re.sub(r"\s", "", aadhaar)]
+    if generation is not None:
+        identity.extend(("replacement", int(generation)))
+    payload = json.dumps(identity, ensure_ascii=True, separators=(",", ":")).encode()
     digest = hmac.new(settings.effective_associate_secret.encode(), payload, hashlib.sha256).hexdigest()[:20].upper()
     return f"WFQ-{digest}"
 
@@ -93,6 +97,15 @@ def resolve_associate_qr(db, qr_code: str) -> Associate | None:
         Associate.associate_id == normalized,
         Associate.qr_credential_status == "LEGACY",
     ))
+
+
+def associate_identity_ids(db, associate: Associate) -> set[str]:
+    """Return current and retired public IDs for workflows tied to this associate."""
+    retired_ids = db.scalars(select(AssociateQrCredentialEvent.previous_associate_id).where(
+        AssociateQrCredentialEvent.associate_id == associate.id,
+        AssociateQrCredentialEvent.previous_associate_id.is_not(None),
+    )).all()
+    return {associate.associate_id, *retired_ids}
 
 
 def safe_scanned_qr_reference(qr_code: str, *, associate_id: str | None = None) -> str:

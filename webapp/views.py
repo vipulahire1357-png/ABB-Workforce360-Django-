@@ -17,14 +17,14 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
-from sqlalchemy import and_, case, func, select, union
+from sqlalchemy import and_, case, func, or_, select, union
 
 from backend import db as legacy_db
 from backend.config import settings as app_settings
 from backend.models import Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, AssociateQrCredentialEvent
 from webapp.forms import AssociateRegistrationForm, VisitorRegistrationForm, AssociateStatusForm
 from backend.services.identity import (new_associate_id, encrypt_aadhaar, issue_associate_qr_token,
-                                       decrypt_associate_qr_token)
+                                       decrypt_aadhaar, decrypt_associate_qr_token)
 from backend.services.aadhaar import has_duplicate_aadhaar, AadhaarVerificationError
 from backend.services.photos import MAX_BYTES, validate_photo
 from backend.services import gate as gate_service, canteen as canteen_service
@@ -147,6 +147,50 @@ def _filter_transaction_dates(stmt, date_column, bounds):
     return stmt.where(date_column >= start, date_column <= end)
 
 
+def _current_associate_ids_for(db, person_ids):
+    """Map retired transaction IDs to the current ID for their same associate row."""
+    if not person_ids:
+        return {}
+    rows = db.execute(
+        select(AssociateQrCredentialEvent.previous_associate_id, Associate.associate_id)
+        .join(Associate, Associate.id == AssociateQrCredentialEvent.associate_id)
+        .where(AssociateQrCredentialEvent.previous_associate_id.in_(person_ids))
+    ).all()
+    return {old_id: current_id for old_id, current_id in rows}
+
+
+def _associate_identity_ids_for_public_id(db, public_id):
+    """Resolve a current or retired WFQ ID to IDs used by transaction history."""
+    associate = db.scalar(select(Associate).where(Associate.associate_id == public_id))
+    if associate is None:
+        associate_pk = db.scalar(select(AssociateQrCredentialEvent.associate_id).where(
+            AssociateQrCredentialEvent.previous_associate_id == public_id
+        ).limit(1))
+        if associate_pk is not None:
+            associate = db.get(Associate, associate_pk)
+    if associate is None:
+        return None
+    retired_ids = db.scalars(select(AssociateQrCredentialEvent.previous_associate_id).where(
+        AssociateQrCredentialEvent.associate_id == associate.id,
+        AssociateQrCredentialEvent.previous_associate_id.is_not(None),
+    )).all()
+    return {associate.associate_id, *retired_ids}
+
+
+def _new_available_associate_id(db, associate_no, aadhaar, *, generation=None):
+    """Use the normal HMAC ID generator while reserving all prior identifiers."""
+    for attempt in range(32):
+        generation_salt = None if generation is None and attempt == 0 else (generation or 0) + attempt
+        candidate = new_associate_id(associate_no, aadhaar, generation=generation_salt)
+        in_use = db.scalar(select(Associate.id).where(Associate.associate_id == candidate))
+        retired = db.scalar(select(AssociateQrCredentialEvent.id).where(
+            AssociateQrCredentialEvent.previous_associate_id == candidate,
+        ))
+        if not in_use and not retired:
+            return candidate
+    raise RuntimeError("Could not generate an unused Associate ID")
+
+
 def login_failure_response(username, remote_addr, *, event="Authentication failed"):
     retry_after = record_failure(username, remote_addr)
     logger.warning(event)
@@ -203,6 +247,18 @@ def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
         associates = db.scalars(select(Associate).where(Associate.associate_id.in_(ids))).all()
         for a in associates:
             person_map[a.associate_id] = (a.name, f"/api/associates/{a.associate_id}/photo")
+        unresolved_ids = ids - set(person_map.keys())
+        if unresolved_ids:
+            retired_associates = db.execute(
+                select(AssociateQrCredentialEvent.previous_associate_id, Associate)
+                .join(Associate, Associate.id == AssociateQrCredentialEvent.associate_id)
+                .where(AssociateQrCredentialEvent.previous_associate_id.in_(unresolved_ids))
+            ).all()
+            for retired_id, associate in retired_associates:
+                person_map[retired_id] = (
+                    associate.name,
+                    f"/api/associates/{associate.associate_id}/photo",
+                )
         visitor_ids = ids - set(person_map.keys())
         if visitor_ids:
             visitors_found = db.scalars(select(Visitor).where(Visitor.visitor_id.in_(visitor_ids))).all()
@@ -214,15 +270,36 @@ def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
 
 def _latest_accepted_gate_events():
     """Return one SQL-ranked event per person, using gate-history status rules."""
+    retired_associates = select(
+        AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
+        AssociateQrCredentialEvent.associate_id.label("associate_pk"),
+    ).where(AssociateQrCredentialEvent.previous_associate_id.is_not(None)).subquery()
+    current_associate_pk = func.coalesce(Associate.id, retired_associates.c.associate_pk)
+    unmatched_person_id = case(
+        (current_associate_pk.is_(None), GateTransaction.person_id),
+        else_=None,
+    )
     return select(
         GateTransaction.id.label("transaction_id"),
         GateTransaction.person_type.label("person_type"),
         GateTransaction.person_id.label("person_id"),
         GateTransaction.event_type.label("event_type"),
         func.row_number().over(
-            partition_by=(GateTransaction.person_type, GateTransaction.person_id),
+            partition_by=(GateTransaction.person_type, current_associate_pk, unmatched_person_id),
             order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
         ).label("position"),
+    ).select_from(GateTransaction).outerjoin(
+        Associate,
+        and_(
+            GateTransaction.person_type == "ASSOCIATE",
+            GateTransaction.person_id == Associate.associate_id,
+        ),
+    ).outerjoin(
+        retired_associates,
+        and_(
+            GateTransaction.person_type == "ASSOCIATE",
+            GateTransaction.person_id == retired_associates.c.retired_id,
+        ),
     ).where(
         GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
         GateTransaction.validation_result == "ACCEPTED",
@@ -428,7 +505,9 @@ def associates(request):
                 db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="associate_no", value=0))
                 number = db.execute(update(Sequence).where(Sequence.name == "associate_no").values(value=Sequence.value + 1).returning(Sequence.value)).scalar_one()
                 associate_no = f"WF-A-{number}"
-                associate_id = new_associate_id(associate_no, normalized_aadhaar)
+                associate_id = _new_available_associate_id(
+                    db, associate_no, normalized_aadhaar
+                )
                 _qr_token, qr_token_hash, qr_token_encrypted = issue_associate_qr_token()
                 app_settings.upload_dir.mkdir(parents=True, exist_ok=True)
                 saved = app_settings.upload_dir / f"{associate_id}.jpg"
@@ -495,7 +574,18 @@ def associate_search(request):
     query = request.GET.get("q", "").strip()[:80]
     db = database()
     try:
-        rows = db.scalars(select(Associate).where(Associate.name.ilike(f"%{query}%")).order_by(Associate.joining_date.desc().nulls_last(), Associate.id.desc()).limit(20)).all() if query else []
+        if query:
+            matched_ids = _associate_identity_ids_for_public_id(db, query.upper()) or set()
+            search_filter = or_(
+                Associate.name.ilike(f"%{query}%"),
+                Associate.associate_id.ilike(f"%{query}%"),
+                Associate.associate_no.ilike(f"%{query}%"),
+            )
+            rows = db.scalars(select(Associate).where(
+                or_(search_filter, Associate.associate_id.in_(matched_ids))
+            ).order_by(Associate.joining_date.desc().nulls_last(), Associate.id.desc()).limit(20)).all()
+        else:
+            rows = []
         return JsonResponse([{"associate_id": a.associate_id, "name": a.name, "associate_no": a.associate_no,
                               "worker_id": a.associate_id, "worker_no": a.associate_no} for a in rows], safe=False)
     finally:
@@ -587,11 +677,11 @@ def associate_card(request, associate_id):
         if associate.qr_credential_status == "ACTIVE":
             qr_value = decrypt_associate_qr_token(associate.qr_token_encrypted)
             if not qr_value:
-                return api_error("QR credential cannot be decrypted. Regenerate it before printing a card.", 503)
+                return api_error("QR credential cannot be decrypted. Replace the Associate ID and QR before printing a card.", 503)
         elif associate.qr_credential_status == "LEGACY":
             qr_value = associate.associate_id
         else:
-            return api_error("QR credential is revoked. Regenerate it before printing a card.", 409)
+            return api_error("QR credential is revoked. Replace the Associate ID and QR before printing a card.", 409)
         try:
             pdf = card_pdf(associate, qr_value=qr_value)
         except CardAssetError:
@@ -607,13 +697,17 @@ def associate_card(request, associate_id):
 @require_POST
 @roles("ADMIN")
 def associate_qr_credential(request, associate_id):
-    """Rotate or revoke an associate QR credential; no bearer token is logged."""
+    """Replace credentials, or serve legacy QR-management integrations."""
     body = parse_body(request)
     if body is None:
         return api_error("Invalid QR credential request", 422)
     action = str(body.get("action", "")).strip().lower()
-    if action not in {"regenerate", "revoke"}:
-        return api_error("Action must be regenerate or revoke", 422)
+    if action not in {"replace", "regenerate", "revoke"}:
+        return api_error("Action must be replace, regenerate, or revoke", 422)
+    replacement_reason = str(body.get("reason", "Other")).strip()
+    allowed_reasons = {"Lost ID Card", "Damaged ID Card", "QR Compromised", "Other"}
+    if action == "replace" and replacement_reason not in allowed_reasons:
+        return api_error("Select a valid replacement reason", 422)
     db = database()
     try:
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
@@ -621,7 +715,27 @@ def associate_qr_credential(request, associate_id):
         if not associate:
             db.rollback()
             return api_error("Associate not found", 404)
-        if action == "regenerate":
+        if action == "replace":
+            if associate.status != "Active":
+                db.rollback()
+                return api_error("Inactive associates cannot receive replacement credentials", 409)
+
+            previous_id = associate.associate_id
+            previous_qr_hash = associate.qr_token_hash
+            version = (associate.qr_credential_version or 0) + 1
+            aadhaar = decrypt_aadhaar(associate.aadhaar_encrypted)
+            replacement_id = _new_available_associate_id(
+                db, associate.associate_no, aadhaar, generation=version
+            )
+
+            _token, token_hash, encrypted = issue_associate_qr_token(version)
+            associate.associate_id = replacement_id
+            associate.qr_token_hash = token_hash
+            associate.qr_token_encrypted = encrypted
+            associate.qr_credential_version = version
+            associate.qr_credential_status = "ACTIVE"
+            event_action = "REPLACED"
+        elif action == "regenerate":
             associate.qr_credential_version = (associate.qr_credential_version or 0) + 1
             _token, token_hash, encrypted = issue_associate_qr_token(associate.qr_credential_version)
             associate.qr_token_hash = token_hash
@@ -634,11 +748,25 @@ def associate_qr_credential(request, associate_id):
             associate.qr_credential_version = (associate.qr_credential_version or 0) + 1
             associate.qr_credential_status = "REVOKED"
             event_action = "REVOKED"
-        db.add(AssociateQrCredentialEvent(
+        audit_event = AssociateQrCredentialEvent(
             associate_id=associate.id, operator_id=request.operator["id"],
             action=event_action, credential_version=associate.qr_credential_version,
-        ))
+        )
+        if action == "replace":
+            audit_event.previous_associate_id = previous_id
+            audit_event.new_associate_id = associate.associate_id
+            audit_event.previous_qr_token_hash = previous_qr_hash
+            audit_event.replacement_reason = replacement_reason
+            audit_event.replacement_status = "SUCCESS"
+        db.add(audit_event)
         db.commit()
+        if action == "replace":
+            return JsonResponse({**serialize_associate(associate),
+                "previous_associate_id": previous_id,
+                "credential_status": associate.qr_credential_status,
+                "credential_version": associate.qr_credential_version,
+                "message": "Associate ID and QR replaced. Download the new ID card.",
+            })
         return JsonResponse({"associate_id": associate.associate_id,
                              "credential_status": associate.qr_credential_status,
                              "credential_version": associate.qr_credential_version,
@@ -719,7 +847,9 @@ def gate_history(request):
         if request.GET.get("event_type"):
             stmt = stmt.where(GateTransaction.event_type == request.GET["event_type"].upper())
         if request.GET.get("person_id"):
-            stmt = stmt.where(GateTransaction.person_id == request.GET["person_id"])
+            public_id = request.GET["person_id"].strip().upper()
+            identity_ids = _associate_identity_ids_for_public_id(db, public_id)
+            stmt = stmt.where(GateTransaction.person_id.in_(identity_ids or {public_id}))
         if request.GET.get("result"):
             stmt = stmt.where(GateTransaction.validation_result == request.GET["result"].upper())
         presence = request.GET.get("presence", "").upper()
@@ -756,6 +886,12 @@ def gate_report(request):
             request.GET, legacy_date_param="report_date", default_today=True
         )
         target_start, target_end = date_bounds
+        retired_associates = select(
+            AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
+            AssociateQrCredentialEvent.associate_id.label("associate_pk"),
+        ).where(AssociateQrCredentialEvent.previous_associate_id.is_not(None)).subquery()
+        canonical_associate_pk = func.coalesce(Associate.id, retired_associates.c.associate_pk)
+        accepted = GateTransaction.validation_result == "ACCEPTED"
         counts_stmt = select(
                 func.count(GateTransaction.id).label("total_transactions"),
                 func.coalesce(
@@ -774,11 +910,17 @@ def gate_report(request):
                     func.sum(case((GateTransaction.validation_result == "REJECTED", 1), else_=0)),
                     0,
                 ).label("rejected"),
-                func.count(
-                    func.distinct(
-                        case((GateTransaction.validation_result == "ACCEPTED", GateTransaction.person_id), else_=None)
-                    )
+                (
+                    func.count(func.distinct(case((and_(accepted, GateTransaction.person_type == "ASSOCIATE"), canonical_associate_pk), else_=None)))
+                    + func.count(func.distinct(case((and_(accepted, GateTransaction.person_type == "VISITOR"), GateTransaction.person_id), else_=None)))
+                    + func.count(func.distinct(case((and_(accepted, GateTransaction.person_type.not_in(("ASSOCIATE", "VISITOR"))), GateTransaction.person_id), else_=None)))
                 ).label("unique_persons"),
+            ).select_from(GateTransaction).outerjoin(
+                Associate,
+                and_(GateTransaction.person_type == "ASSOCIATE", GateTransaction.person_id == Associate.associate_id),
+            ).outerjoin(
+                retired_associates,
+                and_(GateTransaction.person_type == "ASSOCIATE", GateTransaction.person_id == retired_associates.c.retired_id),
             )
         counts = db.execute(
             _filter_transaction_dates(counts_stmt, GateTransaction.event_date, date_bounds)
@@ -991,7 +1133,9 @@ def canteen_history(request):
         )
         person_id = request.GET.get("person_id") or request.GET.get("worker_id")
         if person_id:
-            stmt = stmt.where(CanteenTransaction.person_id == person_id.strip().upper())
+            public_id = person_id.strip().upper()
+            identity_ids = _associate_identity_ids_for_public_id(db, public_id)
+            stmt = stmt.where(CanteenTransaction.person_id.in_(identity_ids or {public_id}))
         if request.GET.get("result"):
             stmt = stmt.where(CanteenTransaction.scan_result == request.GET["result"].upper())
         if request.GET.get("person_type"):
@@ -1030,23 +1174,32 @@ def canteen_report(request):
         accepted = [r for r in rows if r.scan_result == "ACCEPTED"]
         rejected = [r for r in rows if r.scan_result == "REJECTED"]
         person_details = _resolve_person_details(db, rows, "person_id")
+        associate_id_aliases = _current_associate_ids_for(
+            db, {row.person_id for row in rows if row.person_type == "ASSOCIATE"}
+        )
+        def person_key(row):
+            return associate_id_aliases.get(row.person_id, row.person_id)
+
         # Per-meal statistics
         meal_stats = {}
         for meal_name in ("Breakfast", "Lunch", "Supper", "Dinner"):
             meal_accepted = [r for r in accepted if r.meal_type == meal_name]
             meal_stats[meal_name.lower()] = {
                 "total": len(meal_accepted),
-                "associates": len({r.person_id for r in meal_accepted if r.person_type == "ASSOCIATE"}),
+                "associates": len({person_key(r) for r in meal_accepted if r.person_type == "ASSOCIATE"}),
                 "visitors": len({r.person_id for r in meal_accepted if r.person_type == "VISITOR"}),
             }
+        unique_people = {(r.person_type, person_key(r)) for r in accepted}
+        unique_associates = {person_key(r) for r in accepted if r.person_type == "ASSOCIATE"}
+        unique_visitors = {r.person_id for r in accepted if r.person_type == "VISITOR"}
         return JsonResponse({"date": target_start.isoformat(),
             "date_start": target_start.isoformat(), "date_end": target_end.isoformat(),
             "total_scans": len(rows), "successful_scans": len(accepted),
-            "unique_people": len({r.person_id for r in accepted}),
-            "unique_associates": len({r.person_id for r in accepted if r.person_type == "ASSOCIATE"}),
-            "unique_visitors": len({r.person_id for r in accepted if r.person_type == "VISITOR"}),
+            "unique_people": len(unique_people),
+            "unique_associates": len(unique_associates),
+            "unique_visitors": len(unique_visitors),
             # Backward-compatible alias
-            "unique_workers": len({r.person_id for r in accepted if r.person_type == "ASSOCIATE"}),
+            "unique_workers": len(unique_associates),
             "rejected_scans": len(rejected),
             "duplicate_attempts": sum(r.rejection_reason == "MEAL_ALREADY_CONSUMED" for r in rejected),
             "no_gate_entry": sum(r.rejection_reason == "NO_GATE_ENTRY" for r in rejected),

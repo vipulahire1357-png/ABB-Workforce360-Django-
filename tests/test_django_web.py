@@ -1261,3 +1261,204 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.assertEqual(scan.json()["reason"], "PERSON_NOT_FOUND")
         finally:
             app_settings.aadhaar_encryption_key = old_key
+
+    def test_replace_associate_id_and_qr_preserves_history_and_rejects_retired_credentials(self):
+        from backend.config import settings as app_settings
+        from backend.services.identity import issue_associate_qr_token
+        from backend.services.timezone import now_local
+        from cryptography.fernet import Fernet
+
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        associate_id = self.add_associate()
+        now = now_local()
+        today = now.date()
+        try:
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                associate.aadhaar_encrypted = __import__(
+                    "backend.services.identity", fromlist=["encrypt_aadhaar"]
+                ).encrypt_aadhaar("123456789012")
+                old_qr, old_hash, old_encrypted = issue_associate_qr_token(1)
+                associate.qr_token_hash = old_hash
+                associate.qr_token_encrypted = old_encrypted
+                associate.qr_credential_version = 1
+                associate.qr_credential_status = "ACTIVE"
+                internal_id = associate.id
+                original_name = associate.name
+                original_contact = associate.contact_no
+                db.add_all([
+                    GateTransaction(event_date=today, scan_timestamp=now - timedelta(hours=1),
+                                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
+                                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
+                    CanteenTransaction(person_id=associate_id, person_type="ASSOCIATE", business_date=today,
+                                       scan_timestamp=now - timedelta(minutes=30), scan_result="ACCEPTED",
+                                       meal_type="Breakfast"),
+                ])
+                db.commit()
+
+            self.login("gate-user", "gate-password-long")
+            denied = self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "replace", "reason": "Lost ID Card"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(denied.status_code, 403)
+
+            self.login()
+            headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+            replaced = self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "replace", "reason": "QR Compromised"}),
+                content_type="application/json",
+                **headers,
+            )
+            self.assertEqual(replaced.status_code, 200, replaced.content)
+            result = replaced.json()
+            new_id = result["associate_id"]
+            self.assertNotEqual(new_id, associate_id)
+            self.assertEqual(result["associate_no"], "WF-A-1")
+            self.assertEqual(result["name"], original_name)
+            self.assertEqual(result["contact_no"], original_contact)
+
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(id=internal_id).one()
+                new_qr = decrypt_associate_qr_token(associate.qr_token_encrypted)
+                self.assertEqual(associate.associate_id, new_id)
+                self.assertEqual(associate.status, "Active")
+                self.assertEqual(associate.name, original_name)
+                self.assertEqual(associate.contact_no, original_contact)
+                self.assertEqual(db.query(Associate).count(), 1)
+                self.assertIsNone(resolve_associate_qr(db, old_qr))
+                self.assertIs(resolve_associate_qr(db, new_qr), associate)
+                audit = db.query(AssociateQrCredentialEvent).filter_by(
+                    associate_id=internal_id, action="REPLACED"
+                ).one()
+                self.assertEqual(audit.previous_associate_id, associate_id)
+                self.assertEqual(audit.new_associate_id, new_id)
+                self.assertEqual(audit.previous_qr_token_hash, old_hash)
+                self.assertEqual(audit.replacement_reason, "QR Compromised")
+                self.assertEqual(audit.replacement_status, "SUCCESS")
+                self.assertIsNotNone(audit.operator_id)
+                self.assertIsNotNone(audit.created_at)
+                gate_rows = db.query(GateTransaction).all()
+                canteen_rows = db.query(CanteenTransaction).all()
+                self.assertEqual([row.person_id for row in gate_rows], [associate_id])
+                self.assertEqual([row.person_id for row in canteen_rows], [associate_id])
+
+            self.login("gate-user", "gate-password-long")
+            csrf = self.client.cookies["csrftoken"].value
+            old_scan = self.client.post(
+                "/api/gate/scan", data=json.dumps({"qr_code": old_qr}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertFalse(old_scan.json()["accepted"])
+            old_id_scan = self.client.post(
+                "/api/gate/scan", data=json.dumps({"qr_code": associate_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertFalse(old_id_scan.json()["accepted"])
+            new_scan = self.client.post(
+                "/api/gate/scan", data=json.dumps({"qr_code": new_qr}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertTrue(new_scan.json()["accepted"])
+            self.assertEqual(new_scan.json()["person"]["person_id"], new_id)
+
+            self.login()
+            current_id_search = self.client.get(f"/api/associates/search?q={new_id}")
+            self.assertEqual(current_id_search.status_code, 200)
+            self.assertEqual(current_id_search.json()[0]["associate_id"], new_id)
+
+            history = self.client.get(f"/api/gate/transactions?person_id={associate_id}")
+            self.assertEqual(history.status_code, 200)
+            self.assertTrue(any(row["person_id"] == associate_id for row in history.json()["items"]))
+            self.assertTrue(any(row["name"] == original_name for row in history.json()["items"]))
+            current_history = self.client.get(f"/api/gate/transactions?person_id={new_id}")
+            self.assertTrue(any(row["person_id"] == associate_id for row in current_history.json()["items"]))
+            report = self.client.get(f"/api/gate/report?report_date={today.isoformat()}")
+            self.assertEqual(report.status_code, 200)
+            self.assertEqual(report.json()["unique_persons"], 1)
+            self.assertEqual(report.json()["estimated_associates_inside"], 0)
+
+            self.login("canteen-user", "canteen-password-long")
+            canteen_time = now.replace(hour=8, minute=0, second=0, microsecond=0)
+            csrf = self.client.cookies["csrftoken"].value
+            with patch("backend.services.canteen.now_local", return_value=canteen_time):
+                old_canteen_scan = self.client.post(
+                    "/api/canteen/scan", data=json.dumps({"qr_code": old_qr}),
+                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                )
+            self.assertFalse(old_canteen_scan.json()["accepted"])
+            self.assertEqual(old_canteen_scan.json()["reason"], "PERSON_NOT_FOUND")
+            with patch("backend.services.canteen.now_local", return_value=canteen_time):
+                new_canteen_scan = self.client.post(
+                    "/api/canteen/scan", data=json.dumps({"qr_code": new_qr}),
+                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                )
+            self.assertFalse(new_canteen_scan.json()["accepted"])
+            self.assertEqual(new_canteen_scan.json()["reason"], "MEAL_ALREADY_CONSUMED")
+            canteen_history = self.client.get(
+                f"/api/canteen/transactions?person_id={associate_id}&business_date={today.isoformat()}"
+            )
+            self.assertEqual(canteen_history.status_code, 200)
+            self.assertTrue(any(row["person_id"] == associate_id for row in canteen_history.json()["items"]))
+            self.assertEqual(canteen_history.json()["items"][0]["name"], original_name)
+            current_canteen_history = self.client.get(
+                f"/api/canteen/transactions?person_id={new_id}&business_date={today.isoformat()}"
+            )
+            self.assertTrue(any(row["person_id"] == associate_id for row in current_canteen_history.json()["items"]))
+            canteen_report = self.client.get(f"/api/canteen/report?report_date={today.isoformat()}")
+            self.assertEqual(canteen_report.json()["unique_associates"], 1)
+
+            self.login()
+            with patch("webapp.views.card_pdf", return_value=b"latest-card") as generate_card:
+                card = self.client.get(f"/api/associates/{new_id}/id-card")
+            self.assertEqual(card.status_code, 200)
+            self.assertEqual(card.content, b"latest-card")
+            self.assertEqual(generate_card.call_args.kwargs["qr_value"], new_qr)
+        finally:
+            app_settings.aadhaar_encryption_key = old_key
+
+    def test_replace_associate_credentials_rolls_back_on_generation_failure_and_blocks_inactive(self):
+        from backend.config import settings as app_settings
+        from backend.services.identity import encrypt_aadhaar
+        from cryptography.fernet import Fernet
+
+        old_key = app_settings.aadhaar_encryption_key
+        app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
+        associate_id = self.add_associate()
+        try:
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                associate.aadhaar_encrypted = encrypt_aadhaar("123456789012")
+                associate.status = "Inactive"
+                db.commit()
+            self.login()
+            headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+            blocked = self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "replace", "reason": "Lost ID Card"}),
+                content_type="application/json", **headers,
+            )
+            self.assertEqual(blocked.status_code, 409)
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                associate.status = "Active"
+                old_hash = associate.qr_token_hash
+                db.commit()
+            with patch("webapp.views._new_available_associate_id", side_effect=RuntimeError("simulated failure")):
+                failed = self.client.post(
+                    f"/api/associates/{associate_id}/qr-credential",
+                    data=json.dumps({"action": "replace", "reason": "Lost ID Card"}),
+                    content_type="application/json", **headers,
+                )
+            self.assertEqual(failed.status_code, 409)
+            with dbmod.SessionLocal() as db:
+                associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+                self.assertEqual(associate.qr_token_hash, old_hash)
+                self.assertEqual(associate.qr_credential_status, "LEGACY")
+                self.assertEqual(db.query(AssociateQrCredentialEvent).filter_by(action="REPLACED").count(), 0)
+        finally:
+            app_settings.aadhaar_encryption_key = old_key

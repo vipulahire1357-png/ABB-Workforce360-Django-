@@ -140,8 +140,9 @@ def _draw_card_base(c: canvas.Canvas) -> None:
     c.roundRect(1 * mm, 1 * mm, W - 2 * mm, H - 2 * mm, 2.8 * mm, fill=0, stroke=1)
 
 
-def _draw_qr_code(c: canvas.Canvas, id_value: str, y: float, size: float, regular: str) -> None:
-    qr = QrCodeWidget(id_value, barLevel="M")
+def _draw_qr_code(c: canvas.Canvas, qr_value: str, y: float, size: float, regular: str,
+                  public_id: str | None = None) -> None:
+    qr = QrCodeWidget(qr_value, barLevel="M")
     x0, y0, x1, y1 = qr.getBounds()
     drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0),
                                                 -x0 * size / (x1 - x0), -y0 * size / (y1 - y0)])
@@ -152,7 +153,8 @@ def _draw_qr_code(c: canvas.Canvas, id_value: str, y: float, size: float, regula
     renderPDF.draw(drawing, c, x, y)
     c.setFillColor(NAVY)
     c.setFont(regular, 5.2)
-    c.drawCentredString(W / 2, y - 2.2 * mm, id_value)
+    # The QR value is a bearer credential; print only the public Associate ID.
+    c.drawCentredString(W / 2, y - 2.2 * mm, public_id or qr_value)
 
 
 def _format_contact(value: str) -> str:
@@ -208,7 +210,7 @@ def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str, qr_value: 
     contractor_y = name_y - (len(name_lines) - 1) * name_leading - 2.5 * mm
     contractor_lines, contractor_size = _fit_lines(associate.contractor_name, bold, 6.8, 5.2, identity_w, 1)
     _draw_lines_centered(c, contractor_lines, W / 2, contractor_y, bold, contractor_size, 2.8 * mm)
-    _draw_qr_code(c, qr_value, 7.2 * mm, 18 * mm, regular)
+    _draw_qr_code(c, qr_value, 7.2 * mm, 18 * mm, regular, public_id=associate.associate_id)
 
 
 def _draw_back(c: canvas.Canvas, associate, regular: str, bold: str) -> None:

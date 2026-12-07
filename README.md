@@ -111,7 +111,7 @@ WIR_ASSOCIATE_ID_SECRET=<second random value>
 ```
 
 Keep the original encryption key for an existing database. Without a valid key, Aadhaar registration is unavailable. To rotate it, take a verified backup, configure the new primary key and put the old key in `WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS`, run `python -m backend.services.rotate_aadhaar_key`, verify success, then remove the previous key and restart. The command re-encrypts associates and visitors in bounded batches inside one transaction; any decryption or verification failure rolls back the entire rotation. Do not remove the old key before the command succeeds.
-Keep both keys in the deployment secret store and back them up securely. Losing the Aadhaar key prevents duplicate verification and decryption; losing the QR key prevents reprinting active QR cards, but does not stop scanners validating their stored hashes. Regenerate affected QR credentials if the QR encryption key is lost.
+Keep both keys in the deployment secret store and back them up securely. Losing the Aadhaar key prevents duplicate verification and decryption; losing the QR key prevents reprinting active QR cards, but does not stop scanners validating their stored hashes. Replace affected Associate IDs and QR credentials if the QR encryption key is lost.
 
 The configuration uses:
 
@@ -198,7 +198,7 @@ All paths are relative to the local server root. Protected routes require an aut
 | `POST/PATCH /api/associates/{id}/status` | Update associate status | `ADMIN` |
 | `GET /api/associates/{id}/photo` | Photo used in authorized scan/history workflows | All roles |
 | `GET /api/associates/{id}/id-card` | Associate ID card containing personal information | `ADMIN` |
-| `POST /api/associates/{id}/qr-credential` | Regenerate or revoke the associate QR credential | `ADMIN` |
+| `POST /api/associates/{id}/qr-credential` | Replace current Associate ID and QR credential | `ADMIN` |
 | `POST /api/gate/scan`, `GET /api/gate/transactions`, `GET /api/gate/report` | Gate scans and reports | `ADMIN`, `GATE` |
 | `POST /api/gate/manual-exit` | Manual exit (time-restricted) | `ADMIN`, `GATE` |
 | `GET/POST /api/visitors`, `GET /api/visitors/{id}` | Visitor registration and lookup | `ADMIN`, `GATE` |
@@ -216,7 +216,7 @@ The following `/api/workers/` routes are maintained as aliases for backward comp
 | `/api/workers/{id}` | `/api/associates/{id}` |
 | `/api/workers/{id}/status` | `/api/associates/{id}/status` |
 
-New associate cards use random versioned QR tokens. Existing printed associate cards continue to work after migration as `LEGACY` credentials. Administrators can use **Regenerate QR** to download a new card; that immediately invalidates the previous card. **Revoke QR** invalidates a credential without issuing a replacement. Plan a staged reissue with site operators before regenerating legacy cards. QR generation and revocation are recorded without storing bearer tokens in the audit log.
+New associate cards use random versioned QR tokens. Existing printed associate cards continue to work after migration as `LEGACY` credentials. Administrators can use **Replace ID & QR** to issue a new public Associate ID and random QR credential together. This immediately retires the old ID and invalidates the previous QR. The existing Associate No. and internal associate record remain unchanged, and replacement reason and retired ID are recorded in the audit history without storing bearer tokens. Download a fresh ID card after replacement; it prints the current public Associate ID and embeds the current QR credential.
 | `/api/workers/{id}/photo` | `/api/associates/{id}/photo` |
 | `/api/workers/{id}/id-card` | `/api/associates/{id}/id-card` |
 
@@ -345,5 +345,5 @@ For production, back up first, run `python -m backend.migrations.cli upgrade`, a
 Deployment steps
 1. Configure a dedicated WIR_QR_ENCRYPTION_KEY in production and keep it backed up securely.
 2. Back up production data, run python -m backend.migrations.cli upgrade, then python -m backend.migrations.cli check.
-3. Plan a staged card reissue with site operators. Regeneration invalidates the old card immediately and downloads its replacement.
+3. Plan a staged card reissue with site operators. Replacing an Associate ID and QR invalidates the old card immediately and downloads its replacement.
 4. For Aadhaar key rotation, retain the old key temporarily in WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS, run the rotation command, verify success, then remove the previous key and restart.

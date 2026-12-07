@@ -142,7 +142,8 @@ def test_id_card_is_two_vertical_cr80_pages_and_has_expected_text(monkeypatch):
             emergency_contact="9876543211",
             photo_path=photo.name,
         )
-        reader = PdfReader(__import__("io").BytesIO(cards.card_pdf(w)))
+        qr_secret = "WFQR2-" + "A" * 64
+        reader = PdfReader(__import__("io").BytesIO(cards.card_pdf(w, qr_value=qr_secret)))
         assert len(reader.pages) == 2
         for page in reader.pages:
             assert abs(float(page.mediabox.width) - 54 * 72 / 25.4) < 0.1
@@ -151,6 +152,7 @@ def test_id_card_is_two_vertical_cr80_pages_and_has_expected_text(monkeypatch):
         back = reader.pages[1].extract_text()
         assert "TEST ASSOCIATE" in front and "Test Contractor" in front
         assert w.associate_id in front
+        assert qr_secret not in front + back
         assert w.associate_no in back
         # Joining date should NOT be on the printed card
         assert "02/01/2026" not in back
@@ -446,6 +448,17 @@ def test_listing_index_migration_upgrades_and_downgrades_without_data_loss():
             } <= worker_columns
             assert "uq_workers_qr_token_hash" in {index["name"] for index in inspect(conn).get_indexes("workers")}
             assert "associate_qr_credential_events" in inspect(conn).get_table_names()
+            audit_columns = {column["name"] for column in inspect(conn).get_columns("associate_qr_credential_events")}
+            assert {
+                "previous_associate_id",
+                "new_associate_id",
+                "previous_qr_token_hash",
+                "replacement_reason",
+                "replacement_status",
+            } <= audit_columns
+            assert "uq_associate_qr_events_previous_id" in {
+                index["name"] for index in inspect(conn).get_indexes("associate_qr_credential_events")
+            }
             assert "ix_workers_aadhaar_last4" in {index["name"] for index in inspect(conn).get_indexes("workers")}
             assert "ix_visitors_status_aadhaar_last4" in {
                 index["name"] for index in inspect(conn).get_indexes("visitors")

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import Associate, Visitor, GateTransaction, CanteenTransaction
-from backend.services.identity import resolve_associate_qr
+from backend.services.identity import associate_identity_ids, resolve_associate_qr
 from backend.services.timezone import now_local, site_tz
 
 # Meal schedule in IST (inclusive start and end)
@@ -88,6 +88,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
     associate = resolve_associate_qr(db, qr_code)
     if associate:
         person_id, person_type, person_name = associate.associate_id, "ASSOCIATE", associate.name
+        person_ids = associate_identity_ids(db, associate)
         person = _person_associate(associate)
         if associate.status != "Active":
             _record(db, person_id, person_type, person_name, business_date, scan_ts,
@@ -101,6 +102,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
             return CanteenResult(False, "PERSON_NOT_FOUND", meal_type=meal_type)
 
         person_id, person_type, person_name = visitor.visitor_id, "VISITOR", visitor.name
+        person_ids = {person_id}
         person = _person_visitor(visitor)
         exp = visitor.expiration_timestamp
         if exp.tzinfo is None:
@@ -115,7 +117,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
     # Check for qualifying gate ENTRY today
     gate_entry = db.scalar(
         select(GateTransaction).where(
-            GateTransaction.person_id == person_id,
+            GateTransaction.person_id.in_(person_ids),
             GateTransaction.event_date == business_date,
             GateTransaction.event_type == "ENTRY",
             GateTransaction.validation_result == "ACCEPTED",
@@ -129,7 +131,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
     # Check for existing successful scan for THIS meal today
     existing = db.scalar(
         select(CanteenTransaction).where(
-            CanteenTransaction.person_id == person_id,
+            CanteenTransaction.person_id.in_(person_ids),
             CanteenTransaction.business_date == business_date,
             CanteenTransaction.scan_result == "ACCEPTED",
             CanteenTransaction.meal_type == meal_type,

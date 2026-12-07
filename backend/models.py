@@ -52,13 +52,21 @@ class Sequence(Base):
 
 class AssociateQrCredentialEvent(Base):
     __tablename__ = "associate_qr_credential_events"
-    __table_args__ = (Index("ix_associate_qr_events_associate_created", "associate_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_associate_qr_events_associate_created", "associate_id", "created_at"),
+        Index("uq_associate_qr_events_previous_id", "previous_associate_id", unique=True),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     associate_id: Mapped[int] = mapped_column(Integer, ForeignKey("workers.id", ondelete="CASCADE"), nullable=False)
     operator_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("admins.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(12), nullable=False)
     credential_version: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    previous_associate_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    new_associate_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    previous_qr_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    replacement_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    replacement_status: Mapped[str] = mapped_column(String(10), nullable=False, default="SUCCESS")
 
 class Admin(Base):
     __tablename__ = "admins"
