@@ -2,8 +2,8 @@ import hashlib, hmac, json, re, secrets
 import logging
 from cryptography.fernet import Fernet, InvalidToken
 from backend.config import settings
-from backend.models import Associate, AssociateQrCredentialEvent
-from sqlalchemy import select
+from backend.models import Associate, AssociateQrCredentialEvent, Visitor
+from sqlalchemy import or_, select
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +106,42 @@ def associate_identity_ids(db, associate: Associate) -> set[str]:
         AssociateQrCredentialEvent.previous_associate_id.is_not(None),
     )).all()
     return {associate.associate_id, *retired_ids}
+
+
+def resolve_manual_exit_identity(db, value: str):
+    """Resolve a manual-exit identifier without weakening scanner QR validation.
+
+    Returns ``(person, reason)``. A current Associate ID or Associate No. is a
+    permitted operator lookup; a secure WFQR payload must still pass the normal
+    active-token resolver. Visitors currently use their Visitor ID as QR payload.
+    """
+    normalized = re.sub(r"\s+", "", str(value or "")).upper()
+    if not normalized:
+        return None, "INVALID_ID"
+
+    if re.match(r"^WFQR[1-9][0-9]*-", normalized):
+        associate = resolve_associate_qr(db, normalized)
+        return (associate, "") if associate else (None, "INVALID_ID")
+
+    associates = db.scalars(select(Associate).where(or_(
+        Associate.associate_id == normalized,
+        Associate.associate_no == normalized,
+    )).limit(2)).all()
+    visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == normalized))
+    retired_associate_pk = db.scalar(select(AssociateQrCredentialEvent.associate_id).where(
+        AssociateQrCredentialEvent.previous_associate_id == normalized
+    ).limit(1))
+    if len(associates) > 1 or (associates and visitor) or (
+        associates and retired_associate_pk is not None and retired_associate_pk != associates[0].id
+    ) or (visitor and retired_associate_pk is not None):
+        return None, "AMBIGUOUS_ID"
+    if associates:
+        return associates[0], ""
+    if visitor:
+        return visitor, ""
+    if retired_associate_pk is not None:
+        return None, "RETIRED_ASSOCIATE_ID"
+    return None, "INVALID_ID"
 
 
 def safe_scanned_qr_reference(qr_code: str, *, associate_id: str | None = None) -> str:
