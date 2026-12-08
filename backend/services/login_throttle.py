@@ -37,8 +37,14 @@ def retry_after_seconds(username: str, remote_addr: str) -> int:
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         rows = db.scalars(select(LoginAttempt).where(LoginAttempt.bucket_hash.in_(keys))).all()
-        return max((int((_as_utc(row.blocked_until) - now).total_seconds()) + 1
-                    for row in rows if row.blocked_until and _as_utc(row.blocked_until) > now), default=0)
+        return max(
+            (
+                int((_as_utc(row.blocked_until) - now).total_seconds()) + 1
+                for row in rows
+                if row.blocked_until and _as_utc(row.blocked_until) > now
+            ),
+            default=0,
+        )
 
 
 def record_failure(username: str, remote_addr: str) -> int:
@@ -64,8 +70,11 @@ def record_failure(username: str, remote_addr: str) -> int:
             if row.failure_count >= limit:
                 row.blocked_until = now + COOLDOWN
         # Bounded housekeeping prevents stale hashes accumulating indefinitely.
-        db.execute(delete(LoginAttempt).where(LoginAttempt.window_started_at < now - timedelta(days=30))
-                   .execution_options(synchronize_session=False))
+        db.execute(
+            delete(LoginAttempt)
+            .where(LoginAttempt.window_started_at < now - timedelta(days=30))
+            .execution_options(synchronize_session=False)
+        )
         db.commit()
     return retry_after_seconds(username, remote_addr)
 

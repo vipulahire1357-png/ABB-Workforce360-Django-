@@ -4,6 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="WIR_", env_file=".env", extra="ignore")
     database_url: str = f"sqlite:///{ROOT / 'data' / 'wir.sqlite3'}"
@@ -54,22 +55,33 @@ class Settings(BaseSettings):
 
     def validate_secrets(self):
         secret = self.effective_associate_secret
-        for label, value in (("WIR_SESSION_SECRET", self.session_secret), ("WIR_ASSOCIATE_ID_SECRET / WIR_WORKER_ID_SECRET", secret)):
+        for label, value in (
+            ("WIR_SESSION_SECRET", self.session_secret),
+            ("WIR_ASSOCIATE_ID_SECRET / WIR_WORKER_ID_SECRET", secret),
+        ):
             if len(value.encode()) < 32 or value.startswith("replace-"):
                 raise RuntimeError(f"{label} must be configured with at least 32 random bytes")
         for key in self.aadhaar_decryption_keys:
             from cryptography.fernet import Fernet
+
             try:
                 Fernet(key.encode())
             except Exception as exc:
-                label = "WIR_AADHAAR_ENCRYPTION_KEY" if key == self.aadhaar_encryption_key else "WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS"
+                label = (
+                    "WIR_AADHAAR_ENCRYPTION_KEY"
+                    if key == self.aadhaar_encryption_key
+                    else "WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS"
+                )
                 raise RuntimeError(f"{label} must contain valid Fernet keys") from exc
         if self.aadhaar_encryption_key and self.aadhaar_encryption_key in self.aadhaar_decryption_keys[1:]:
             raise RuntimeError("WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS must not repeat the primary key")
         if self.qr_encryption_key:
             from cryptography.fernet import Fernet
-            try: Fernet(self.qr_encryption_key.encode())
-            except Exception as exc: raise RuntimeError("WIR_QR_ENCRYPTION_KEY must be a valid Fernet key") from exc
+
+            try:
+                Fernet(self.qr_encryption_key.encode())
+            except Exception as exc:
+                raise RuntimeError("WIR_QR_ENCRYPTION_KEY must be a valid Fernet key") from exc
 
     def validate_gate_policy(self):
         hours = {
@@ -113,5 +125,6 @@ class Settings(BaseSettings):
             raise RuntimeError("WIR_COOKIE_SECURE must be true in production")
         if self.hsts_seconds < 1:
             raise RuntimeError("WIR_HSTS_SECONDS must be greater than zero in production")
+
 
 settings = Settings()

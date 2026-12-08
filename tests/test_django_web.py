@@ -1,4 +1,5 @@
 """Django adapter tests use an isolated in-memory domain database."""
+
 import json
 from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
@@ -6,6 +7,7 @@ import os
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "workforce360.settings")
 import django
+
 django.setup()
 
 from argon2 import PasswordHasher
@@ -14,13 +16,25 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from backend import db as dbmod
-from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt, AssociateQrCredentialEvent
+from backend.models import (
+    Base,
+    Admin,
+    Associate,
+    Visitor,
+    GateTransaction,
+    CanteenTransaction,
+    Sequence,
+    LoginAttempt,
+    AssociateQrCredentialEvent,
+)
 from backend.services.identity import encrypt_aadhaar, decrypt_associate_qr_token, resolve_associate_qr
 from backend.services.timezone import business_date_for, now_local
 
 
-@override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
-                   ALLOWED_HOSTS=["testserver", "127.0.0.1", "localhost"])
+@override_settings(
+    SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
+    ALLOWED_HOSTS=["testserver", "127.0.0.1", "localhost"],
+)
 class DjangoWebAdapterTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
@@ -42,11 +56,24 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.client = Client(enforce_csrf_checks=True)
         with dbmod.SessionLocal() as db:
             db.query(Admin).delete()
-            db.query(AssociateQrCredentialEvent).delete(); db.query(Associate).delete()
-            db.query(Visitor).delete(); db.query(GateTransaction).delete(); db.query(CanteenTransaction).delete(); db.query(Sequence).delete(); db.query(LoginAttempt).delete()
-            db.add(Admin(username="test-admin", password_hash=PasswordHasher().hash("test-password-long"), role="ADMIN"))
+            db.query(AssociateQrCredentialEvent).delete()
+            db.query(Associate).delete()
+            db.query(Visitor).delete()
+            db.query(GateTransaction).delete()
+            db.query(CanteenTransaction).delete()
+            db.query(Sequence).delete()
+            db.query(LoginAttempt).delete()
+            db.add(
+                Admin(username="test-admin", password_hash=PasswordHasher().hash("test-password-long"), role="ADMIN")
+            )
             db.add(Admin(username="gate-user", password_hash=PasswordHasher().hash("gate-password-long"), role="GATE"))
-            db.add(Admin(username="canteen-user", password_hash=PasswordHasher().hash("canteen-password-long"), role="CANTEEN"))
+            db.add(
+                Admin(
+                    username="canteen-user",
+                    password_hash=PasswordHasher().hash("canteen-password-long"),
+                    role="CANTEEN",
+                )
+            )
             db.commit()
 
     def csrf_token(self):
@@ -68,8 +95,12 @@ class DjangoWebAdapterTests(SimpleTestCase):
 
     def login(self, username="test-admin", password="test-password-long"):
         token = self.csrf_token()
-        return self.client.post("/api/auth/login", data=json.dumps({"username": username, "password": password}),
-            content_type="application/json", HTTP_X_CSRFTOKEN=token)
+        return self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"username": username, "password": password}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
 
     def test_login_session_and_role_protected_dashboard(self):
         response = self.login()
@@ -83,26 +114,53 @@ class DjangoWebAdapterTests(SimpleTestCase):
         yesterday = today - timedelta(days=1)
         local_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         associates = [
-            Associate(associate_no="WF-A-DASH-1", associate_id="DASH-ASSOC-IN", name="Inside Associate",
-                      contractor_name="Test", joining_date=today, contact_no="9876500001",
-                      emergency_contact="9876500011", aadhaar_last4="1001", photo_path="missing.jpg"),
-            Associate(associate_no="WF-A-DASH-2", associate_id="DASH-ASSOC-OUT", name="Exited Associate",
-                      contractor_name="Test", joining_date=today, contact_no="9876500002",
-                      emergency_contact="9876500012", aadhaar_last4="1002", photo_path="missing.jpg"),
+            Associate(
+                associate_no="WF-A-DASH-1",
+                associate_id="DASH-ASSOC-IN",
+                name="Inside Associate",
+                contractor_name="Test",
+                joining_date=today,
+                contact_no="9876500001",
+                emergency_contact="9876500011",
+                aadhaar_last4="1001",
+                photo_path="missing.jpg",
+            ),
+            Associate(
+                associate_no="WF-A-DASH-2",
+                associate_id="DASH-ASSOC-OUT",
+                name="Exited Associate",
+                contractor_name="Test",
+                joining_date=today,
+                contact_no="9876500002",
+                emergency_contact="9876500012",
+                aadhaar_last4="1002",
+                photo_path="missing.jpg",
+            ),
         ]
         visitors = [
-            Visitor(visitor_no=f"WF-V-DASH-{index}", visitor_id=visitor_id, name=f"Visitor {index}",
-                    company_name="Test", location="Test", host="Host", purpose="Visit",
-                    contact_no=f"987651000{index}", aadhaar_last4=f"20{index:02}",
-                    registration_timestamp=registered, expiration_timestamp=registered.replace(
-                        hour=23, minute=59, second=59
-                    ), status="Active")
-            for index, (visitor_id, registered) in enumerate([
-                ("DASH-VIS-IN", now),
-                ("DASH-VIS-OUT", now),
-                ("DASH-VIS-REGISTERED", now),
-                ("DASH-VIS-RECORDED", local_start - timedelta(days=1)),
-            ], start=1)
+            Visitor(
+                visitor_no=f"WF-V-DASH-{index}",
+                visitor_id=visitor_id,
+                name=f"Visitor {index}",
+                company_name="Test",
+                location="Test",
+                host="Host",
+                purpose="Visit",
+                contact_no=f"987651000{index}",
+                aadhaar_last4=f"20{index:02}",
+                registration_timestamp=registered,
+                expiration_timestamp=registered.replace(hour=23, minute=59, second=59),
+                status="Active",
+            )
+            for index, (visitor_id, registered) in enumerate(
+                [
+                    ("DASH-VIS-IN", now),
+                    ("DASH-VIS-OUT", now),
+                    ("DASH-VIS-REGISTERED", now),
+                    ("DASH-VIS-RECORDED", local_start - timedelta(days=1)),
+                ],
+                start=1,
+            )
         ]
         # A visitor registered before today may still be represented by an accepted entry today.
         visitors[-1].expiration_timestamp = now + timedelta(hours=1)
@@ -120,21 +178,54 @@ class DjangoWebAdapterTests(SimpleTestCase):
             db.add_all(associates + visitors)
             db.flush()
             for index, (person_id, person_type, event_type, scanned) in enumerate(scan_events, start=1):
-                db.add(GateTransaction(
-                    id=index, event_date=scanned.date(), scan_timestamp=scanned,
-                    person_id=person_id, person_type=person_type, event_type=event_type,
-                    qr_code_scanned=person_id, validation_result="ACCEPTED",
-                ))
-            db.add_all([
-                CanteenTransaction(person_id="DASH-ASSOC-IN", person_type="ASSOCIATE", business_date=today,
-                                   scan_timestamp=now - timedelta(hours=2), scan_result="ACCEPTED", meal_type="Breakfast"),
-                CanteenTransaction(person_id="DASH-ASSOC-IN", person_type="ASSOCIATE", business_date=today,
-                                   scan_timestamp=now - timedelta(hours=1), scan_result="ACCEPTED", meal_type="Lunch"),
-                CanteenTransaction(person_id="DASH-ASSOC-OUT", person_type="ASSOCIATE", business_date=today,
-                                   scan_timestamp=now - timedelta(minutes=1), scan_result="REJECTED", meal_type="Dinner"),
-                CanteenTransaction(person_id="DASH-VIS-OUT", person_type="VISITOR", business_date=yesterday,
-                                   scan_timestamp=now - timedelta(days=1), scan_result="ACCEPTED", meal_type="Dinner"),
-            ])
+                db.add(
+                    GateTransaction(
+                        id=index,
+                        event_date=scanned.date(),
+                        scan_timestamp=scanned,
+                        person_id=person_id,
+                        person_type=person_type,
+                        event_type=event_type,
+                        qr_code_scanned=person_id,
+                        validation_result="ACCEPTED",
+                    )
+                )
+            db.add_all(
+                [
+                    CanteenTransaction(
+                        person_id="DASH-ASSOC-IN",
+                        person_type="ASSOCIATE",
+                        business_date=today,
+                        scan_timestamp=now - timedelta(hours=2),
+                        scan_result="ACCEPTED",
+                        meal_type="Breakfast",
+                    ),
+                    CanteenTransaction(
+                        person_id="DASH-ASSOC-IN",
+                        person_type="ASSOCIATE",
+                        business_date=today,
+                        scan_timestamp=now - timedelta(hours=1),
+                        scan_result="ACCEPTED",
+                        meal_type="Lunch",
+                    ),
+                    CanteenTransaction(
+                        person_id="DASH-ASSOC-OUT",
+                        person_type="ASSOCIATE",
+                        business_date=today,
+                        scan_timestamp=now - timedelta(minutes=1),
+                        scan_result="REJECTED",
+                        meal_type="Dinner",
+                    ),
+                    CanteenTransaction(
+                        person_id="DASH-VIS-OUT",
+                        person_type="VISITOR",
+                        business_date=yesterday,
+                        scan_timestamp=now - timedelta(days=1),
+                        scan_result="ACCEPTED",
+                        meal_type="Dinner",
+                    ),
+                ]
+            )
             db.commit()
 
         self.login()
@@ -158,17 +249,30 @@ class DjangoWebAdapterTests(SimpleTestCase):
 
     def test_login_throttle_applies_a_short_cooldown_after_repeated_failures(self):
         from backend.services.login_throttle import USER_FAILURE_LIMIT
+
         token = self.csrf_token()
         for attempt in range(USER_FAILURE_LIMIT):
-            response = self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "wrong-password"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=token)
+            response = self.client.post(
+                "/api/auth/login",
+                data=json.dumps({"username": "test-admin", "password": "wrong-password"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            )
         self.assertEqual(response.status_code, 429)
         self.assertGreater(int(response["Retry-After"]), 0)
-        self.assertEqual(self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "test-password-long"}),
-            content_type="application/json", HTTP_X_CSRFTOKEN=token).status_code, 429)
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/login",
+                data=json.dumps({"username": "test-admin", "password": "test-password-long"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            ).status_code,
+            429,
+        )
 
     def test_login_throttle_also_limits_credential_stuffing_from_one_source(self):
         from backend.services.login_throttle import SOURCE_FAILURE_LIMIT, record_failure
+
         retry_after = 0
         for index in range(SOURCE_FAILURE_LIMIT):
             retry_after = record_failure(f"unknown-account-{index}", "192.0.2.50")
@@ -178,11 +282,30 @@ class DjangoWebAdapterTests(SimpleTestCase):
         associate_id = self.add_associate()
         self.login("gate-user", "gate-password-long")
         self.assertEqual(self.client.get("/api/associates").status_code, 403)
-        self.assertEqual(self.client.post("/api/associates", data={}, HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
-        self.assertEqual(self.client.post(f"/api/associates/{associate_id}/status", data=json.dumps({"status":"Inactive"}),
-            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
-        self.assertEqual(self.client.post(f"/api/associates/{associate_id}/qr-credential", data=json.dumps({"action":"revoke"}),
-            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/associates", data={}, HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/associates/{associate_id}/status",
+                data=json.dumps({"status": "Inactive"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "revoke"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            ).status_code,
+            403,
+        )
         self.assertEqual(self.client.get(f"/api/associates/{associate_id}/id-card").status_code, 403)
         detail = self.client.get(f"/api/associates/{associate_id}")
         self.assertEqual(detail.status_code, 200)
@@ -195,30 +318,65 @@ class DjangoWebAdapterTests(SimpleTestCase):
 
     def test_production_configuration_fails_closed_and_enables_secure_flags(self):
         from backend.config import Settings
-        missing_hosts = Settings(_env_file=None, environment="production", session_secret="s" * 48,
-            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True)
+
+        missing_hosts = Settings(
+            _env_file=None,
+            environment="production",
+            session_secret="s" * 48,
+            associate_id_secret="a" * 48,
+            aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+            cookie_secure=True,
+        )
         with self.assertRaisesRegex(RuntimeError, "WIR_ALLOWED_HOSTS"):
             missing_hosts.validate_production()
-        missing_secret = Settings(_env_file=None, environment="production", session_secret="",
-            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True,
-            allowed_hosts="workforce.example.test")
+        missing_secret = Settings(
+            _env_file=None,
+            environment="production",
+            session_secret="",
+            associate_id_secret="a" * 48,
+            aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+            cookie_secure=True,
+            allowed_hosts="workforce.example.test",
+        )
         with self.assertRaisesRegex(RuntimeError, "WIR_SESSION_SECRET"):
             missing_secret.validate_production()
         self.assertFalse(Settings(_env_file=None).debug)
-        production = Settings(_env_file=None, environment="production", session_secret="s" * 48,
-            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True, allowed_hosts="workforce.example.test")
+        production = Settings(
+            _env_file=None,
+            environment="production",
+            session_secret="s" * 48,
+            associate_id_secret="a" * 48,
+            aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+            cookie_secure=True,
+            allowed_hosts="workforce.example.test",
+        )
         production.validate_production()
-        invalid_cookie = Settings(_env_file=None, environment="production", session_secret="s" * 48,
-            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", allowed_hosts="workforce.example.test", cookie_secure=False)
+        invalid_cookie = Settings(
+            _env_file=None,
+            environment="production",
+            session_secret="s" * 48,
+            associate_id_secret="a" * 48,
+            aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+            allowed_hosts="workforce.example.test",
+            cookie_secure=False,
+        )
         with self.assertRaisesRegex(RuntimeError, "WIR_COOKIE_SECURE"):
             invalid_cookie.validate_production()
-        invalid_origin = Settings(_env_file=None, environment="production", session_secret="s" * 48,
-            associate_id_secret="a" * 48, aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=", cookie_secure=True, allowed_hosts="workforce.example.test", csrf_trusted_origins="http://workforce.example.test")
+        invalid_origin = Settings(
+            _env_file=None,
+            environment="production",
+            session_secret="s" * 48,
+            associate_id_secret="a" * 48,
+            aadhaar_encryption_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            qr_encryption_key="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+            cookie_secure=True,
+            allowed_hosts="workforce.example.test",
+            csrf_trusted_origins="http://workforce.example.test",
+        )
         with self.assertRaisesRegex(RuntimeError, "HTTPS origins"):
             invalid_origin.validate_production()
 
@@ -240,7 +398,11 @@ class DjangoWebAdapterTests(SimpleTestCase):
 
     def test_csrf_and_role_checks_are_enforced(self):
         self.client.get("/")
-        denied = self.client.post("/api/auth/login", data=json.dumps({"username": "test-admin", "password": "bad"}), content_type="application/json")
+        denied = self.client.post(
+            "/api/auth/login",
+            data=json.dumps({"username": "test-admin", "password": "bad"}),
+            content_type="application/json",
+        )
         self.assertEqual(denied.status_code, 403)
         self.login("gate-user", "gate-password-long")
         self.assertEqual(self.client.get("/api/canteen/transactions").status_code, 403)
@@ -375,6 +537,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
             )
 
         loaded_gate_rows = []
+
         def remember_loaded_row(instance, _context):
             loaded_gate_rows.append(instance)
 
@@ -394,14 +557,25 @@ class DjangoWebAdapterTests(SimpleTestCase):
         app_settings = __import__("backend.config", fromlist=["settings"]).settings
         original = app_settings.aadhaar_encryption_key
         from cryptography.fernet import Fernet
+
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         try:
             with dbmod.SessionLocal() as db:
-                associate = Associate(associate_no="WF-A-1", associate_id="WFQ-TEST00000000000001", name="Test Associate",
-                    contractor_name="Test Contractor", joining_date=date(2026,1,2), contact_no="9876543210",
-                    emergency_contact="9876543211", aadhaar_encrypted=encrypt_aadhaar("123456789012"),
-                    aadhaar_last4="9012", photo_path="missing.jpg", status=status)
-                db.add(associate); db.commit()
+                associate = Associate(
+                    associate_no="WF-A-1",
+                    associate_id="WFQ-TEST00000000000001",
+                    name="Test Associate",
+                    contractor_name="Test Contractor",
+                    joining_date=date(2026, 1, 2),
+                    contact_no="9876543210",
+                    emergency_contact="9876543211",
+                    aadhaar_encrypted=encrypt_aadhaar("123456789012"),
+                    aadhaar_last4="9012",
+                    photo_path="missing.jpg",
+                    status=status,
+                )
+                db.add(associate)
+                db.commit()
         finally:
             app_settings.aadhaar_encryption_key = original
         return "WFQ-TEST00000000000001"
@@ -409,34 +583,70 @@ class DjangoWebAdapterTests(SimpleTestCase):
     def test_gate_canteen_state_rules_and_ten_minute_interval(self):
         associate_id = self.add_associate()
         self.login("gate-user", "gate-password-long")
-        first = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        self.assertEqual(first.status_code,200); self.assertTrue(first.json()["accepted"]); self.assertEqual(first.json()["event_type"],"ENTRY")
-        immediate = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        self.assertFalse(immediate.json()["accepted"]); self.assertEqual(immediate.json()["reason"],"NOT_YET_ELIGIBLE")
+        first = self.client.post(
+            "/api/gate/scan",
+            data=json.dumps({"qr_code": associate_id}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["accepted"])
+        self.assertEqual(first.json()["event_type"], "ENTRY")
+        immediate = self.client.post(
+            "/api/gate/scan",
+            data=json.dumps({"qr_code": associate_id}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
+        self.assertFalse(immediate.json()["accepted"])
+        self.assertEqual(immediate.json()["reason"], "NOT_YET_ELIGIBLE")
         self.login("canteen-user", "canteen-password-long")
-        meal = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        meal = self.client.post(
+            "/api/canteen/scan",
+            data=json.dumps({"qr_code": associate_id}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
         # Canteen scan may return OUTSIDE_MEAL_HOURS if test runs outside meal windows
         if meal.json()["accepted"]:
             # Second scan for same meal should be rejected
-            duplicate = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-            self.assertFalse(duplicate.json()["accepted"]); self.assertEqual(duplicate.json()["reason"],"MEAL_ALREADY_CONSUMED")
+            duplicate = self.client.post(
+                "/api/canteen/scan",
+                data=json.dumps({"qr_code": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertFalse(duplicate.json()["accepted"])
+            self.assertEqual(duplicate.json()["reason"], "MEAL_ALREADY_CONSUMED")
         else:
             # Outside meal hours is also a valid rejection
             self.assertIn(meal.json()["reason"], ["OUTSIDE_MEAL_HOURS", "MEAL_ALREADY_CONSUMED"])
         self.login("gate-user", "gate-password-long")
         later = now_local() + timedelta(minutes=11)
         with patch("backend.services.gate.now_local", return_value=later):
-            exit_result = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-        self.assertTrue(exit_result.json()["accepted"]); self.assertEqual(exit_result.json()["event_type"],"EXIT")
+            exit_result = self.client.post(
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+        self.assertTrue(exit_result.json()["accepted"])
+        self.assertEqual(exit_result.json()["event_type"], "EXIT")
 
     def test_inactive_associate_and_unknown_identity_are_rejected_and_audited(self):
         inactive_id = self.add_associate("Inactive")
         self.login("gate-user", "gate-password-long")
-        for qr_code, reason in [(inactive_id,"ASSOCIATE_INACTIVE"),("WFQ-NOTFOUND","INVALID_ID")]:
-            response = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":qr_code}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-            self.assertFalse(response.json()["accepted"]); self.assertEqual(response.json()["reason"],reason)
+        for qr_code, reason in [(inactive_id, "ASSOCIATE_INACTIVE"), ("WFQ-NOTFOUND", "INVALID_ID")]:
+            response = self.client.post(
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": qr_code}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertFalse(response.json()["accepted"])
+            self.assertEqual(response.json()["reason"], reason)
         with dbmod.SessionLocal() as db:
-            self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(),2)
+            self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(), 2)
 
     def test_gate_inside_lists_latest_open_associate_and_visitor_with_policy(self):
         associate_id = self.add_associate()
@@ -444,26 +654,51 @@ class DjangoWebAdapterTests(SimpleTestCase):
         visitor_id = "VIS-GATE-INSIDE"
         event_date = business_date_for(now)
         with dbmod.SessionLocal() as db:
-            db.add(Visitor(
-                visitor_no="WF-V-INSIDE", visitor_id=visitor_id, name="Inside Visitor",
-                company_name="Example", location="Site", host="Host", purpose="Visit",
-                contact_no="9876543221", aadhaar_last4="3221", photo_path=None,
-                registration_timestamp=now - timedelta(hours=1),
-                expiration_timestamp=now + timedelta(hours=1), status="Active",
-            ))
-            db.add_all([
-                GateTransaction(event_date=event_date, scan_timestamp=now - timedelta(hours=2),
-                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
-                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
-                GateTransaction(event_date=event_date, scan_timestamp=now - timedelta(hours=1),
-                    person_id=visitor_id, person_type="VISITOR", event_type="ENTRY",
-                    qr_code_scanned=visitor_id, validation_result="ACCEPTED"),
-            ])
+            db.add(
+                Visitor(
+                    visitor_no="WF-V-INSIDE",
+                    visitor_id=visitor_id,
+                    name="Inside Visitor",
+                    company_name="Example",
+                    location="Site",
+                    host="Host",
+                    purpose="Visit",
+                    contact_no="9876543221",
+                    aadhaar_last4="3221",
+                    photo_path=None,
+                    registration_timestamp=now - timedelta(hours=1),
+                    expiration_timestamp=now + timedelta(hours=1),
+                    status="Active",
+                )
+            )
+            db.add_all(
+                [
+                    GateTransaction(
+                        event_date=event_date,
+                        scan_timestamp=now - timedelta(hours=2),
+                        person_id=associate_id,
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=associate_id,
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=event_date,
+                        scan_timestamp=now - timedelta(hours=1),
+                        person_id=visitor_id,
+                        person_type="VISITOR",
+                        event_type="ENTRY",
+                        qr_code_scanned=visitor_id,
+                        validation_result="ACCEPTED",
+                    ),
+                ]
+            )
             db.commit()
         self.assertEqual(self.client.get("/api/gate/inside").status_code, 401)
         self.login("gate-user", "gate-password-long")
-        with patch("webapp.views.now_local", return_value=now), patch(
-            "webapp.views.business_today", return_value=event_date
+        with (
+            patch("webapp.views.now_local", return_value=now),
+            patch("webapp.views.business_today", return_value=event_date),
         ):
             response = self.client.get("/api/gate/inside")
         self.assertEqual(response.status_code, 200)
@@ -484,20 +719,36 @@ class DjangoWebAdapterTests(SimpleTestCase):
         with dbmod.SessionLocal() as db:
             associate = db.query(Associate).filter_by(associate_id=current_id).one()
             associate_pk = associate.id
-            db.add(AssociateQrCredentialEvent(
-                associate_id=associate.id, action="REPLACED", credential_version=2,
-                previous_associate_id=retired_id, new_associate_id=current_id,
-            ))
+            db.add(
+                AssociateQrCredentialEvent(
+                    associate_id=associate.id,
+                    action="REPLACED",
+                    credential_version=2,
+                    previous_associate_id=retired_id,
+                    new_associate_id=current_id,
+                )
+            )
             old_entry = GateTransaction(
-                event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
-                person_id=retired_id, person_type="ASSOCIATE", event_type="ENTRY",
-                qr_code_scanned=retired_id, validation_result="ACCEPTED",
+                event_date=now.date(),
+                scan_timestamp=now - timedelta(hours=1),
+                person_id=retired_id,
+                person_type="ASSOCIATE",
+                event_type="ENTRY",
+                qr_code_scanned=retired_id,
+                validation_result="ACCEPTED",
             )
             secure_associate = Associate(
-                associate_no="WF-A-MANUAL-2", associate_id=secure_id, name="Secure Associate",
-                contractor_name="Test Contractor", joining_date=now.date(), contact_no="9876543212",
-                emergency_contact="9876543213", aadhaar_last4="9013", photo_path="missing.jpg",
-                status="Active", qr_credential_status="ACTIVE",
+                associate_no="WF-A-MANUAL-2",
+                associate_id=secure_id,
+                name="Secure Associate",
+                contractor_name="Test Contractor",
+                joining_date=now.date(),
+                contact_no="9876543212",
+                emergency_contact="9876543213",
+                aadhaar_last4="9013",
+                photo_path="missing.jpg",
+                status="Active",
+                qr_credential_status="ACTIVE",
             )
             token, token_hash, encrypted = issue_associate_qr_token(1)
             secure_associate.qr_token_hash = token_hash
@@ -505,32 +756,58 @@ class DjangoWebAdapterTests(SimpleTestCase):
             secure_associate.qr_credential_version = 1
             db.add_all([old_entry, secure_associate])
             db.flush()
-            db.add(GateTransaction(
-                event_date=now.date(), scan_timestamp=now - timedelta(hours=2),
-                person_id=secure_id, person_type="ASSOCIATE", event_type="ENTRY",
-                qr_code_scanned=secure_id, validation_result="ACCEPTED",
-            ))
+            db.add(
+                GateTransaction(
+                    event_date=now.date(),
+                    scan_timestamp=now - timedelta(hours=2),
+                    person_id=secure_id,
+                    person_type="ASSOCIATE",
+                    event_type="ENTRY",
+                    qr_code_scanned=secure_id,
+                    validation_result="ACCEPTED",
+                )
+            )
             db.commit()
 
         self.login("gate-user", "gate-password-long")
         csrf = self.client.cookies["csrftoken"].value
         endpoint = "/api/gate/manual-exit"
         with patch("backend.services.gate.now_local", return_value=now - timedelta(seconds=1)):
-            early = self.client.post(endpoint, data=json.dumps({"identity": " wf-a-1 "}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            early = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": " wf-a-1 "}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
         self.assertFalse(early.json()["accepted"])
         self.assertEqual(early.json()["reason"], "MANUAL_EXIT_NOT_AVAILABLE")
         self.assertIn("22:00", early.json()["message"])
 
         with patch("backend.services.gate.now_local", return_value=now):
-            by_number = self.client.post(endpoint, data=json.dumps({"identity": "  wf-a-1\n"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            repeated = self.client.post(endpoint, data=json.dumps({"identity": current_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            retired = self.client.post(endpoint, data=json.dumps({"identity": retired_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            by_secure_qr = self.client.post(endpoint, data=json.dumps({"identity": f" {token.lower()}\n"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            by_number = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": "  wf-a-1\n"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            repeated = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": current_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            retired = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": retired_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            by_secure_qr = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": f" {token.lower()}\n"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
 
         self.assertTrue(by_number.json()["accepted"], by_number.content)
         self.assertEqual(by_number.json()["event_type"], "EXIT")
@@ -560,42 +837,71 @@ class DjangoWebAdapterTests(SimpleTestCase):
         now = now_local().replace(hour=20, minute=0, second=0, microsecond=0)
         visitor_id = "VIS-MANUAL-1"
         with dbmod.SessionLocal() as db:
-            db.add(Visitor(
-                visitor_no="WF-V-MANUAL-1", visitor_id=visitor_id, name="Manual Visitor",
-                company_name="Example", location="Site", host="Host", purpose="Visit",
-                contact_no="9876543220", aadhaar_last4="9020",
-                registration_timestamp=now - timedelta(hours=2),
-                expiration_timestamp=now + timedelta(hours=3), status="Active",
-            ))
-            db.add(GateTransaction(
-                event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
-                person_id=visitor_id, person_type="VISITOR", event_type="ENTRY",
-                qr_code_scanned=visitor_id, validation_result="ACCEPTED",
-            ))
+            db.add(
+                Visitor(
+                    visitor_no="WF-V-MANUAL-1",
+                    visitor_id=visitor_id,
+                    name="Manual Visitor",
+                    company_name="Example",
+                    location="Site",
+                    host="Host",
+                    purpose="Visit",
+                    contact_no="9876543220",
+                    aadhaar_last4="9020",
+                    registration_timestamp=now - timedelta(hours=2),
+                    expiration_timestamp=now + timedelta(hours=3),
+                    status="Active",
+                )
+            )
+            db.add(
+                GateTransaction(
+                    event_date=now.date(),
+                    scan_timestamp=now - timedelta(hours=1),
+                    person_id=visitor_id,
+                    person_type="VISITOR",
+                    event_type="ENTRY",
+                    qr_code_scanned=visitor_id,
+                    validation_result="ACCEPTED",
+                )
+            )
             db.commit()
         self.login("gate-user", "gate-password-long")
         csrf = self.client.cookies["csrftoken"].value
         endpoint = "/api/gate/manual-exit"
         with patch("backend.services.gate.now_local", return_value=now - timedelta(seconds=1)):
-            early = self.client.post(endpoint, data=json.dumps({"qr_code": f" {visitor_id.lower()} "}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            early = self.client.post(
+                endpoint,
+                data=json.dumps({"qr_code": f" {visitor_id.lower()} "}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
         self.assertFalse(early.json()["accepted"])
         self.assertEqual(early.json()["reason"], "MANUAL_EXIT_NOT_AVAILABLE")
         self.assertIn("20:00", early.json()["message"])
 
         with patch("backend.services.gate.now_local", return_value=now):
-            allowed = self.client.post(endpoint, data=json.dumps({"identity": f" {visitor_id.lower()} "}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            duplicate = self.client.post(endpoint, data=json.dumps({"identity": visitor_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            allowed = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": f" {visitor_id.lower()} "}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            duplicate = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": visitor_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
         self.assertTrue(allowed.json()["accepted"], allowed.content)
         self.assertEqual(allowed.json()["person"]["person_type"], "VISITOR")
         self.assertFalse(duplicate.json()["accepted"])
         self.assertEqual(duplicate.json()["reason"], "ALREADY_EXITED")
         with dbmod.SessionLocal() as db:
-            exit_rows = db.query(GateTransaction).filter_by(
-                person_id=visitor_id, event_type="EXIT", validation_result="ACCEPTED"
-            ).all()
+            exit_rows = (
+                db.query(GateTransaction)
+                .filter_by(person_id=visitor_id, event_type="EXIT", validation_result="ACCEPTED")
+                .all()
+            )
             self.assertEqual(len(exit_rows), 1)
             self.assertEqual(exit_rows[0].remark, "Manual Exit")
         self.assertEqual(self.client.get("/api/summary").json()["visitors_on_site"], 0)
@@ -608,67 +914,141 @@ class DjangoWebAdapterTests(SimpleTestCase):
             associate = db.query(Associate).filter_by(associate_id=associate_id).one()
             associate.status = "Inactive"
             no_entry_associate = Associate(
-                associate_no="WF-A-NO-ENTRY", associate_id="WFQ-NO-ENTRY-TODAY", name="No Entry Associate",
-                contractor_name="Test Contractor", joining_date=now.date(), contact_no="9876543214",
-                emergency_contact="9876543215", aadhaar_last4="9014", photo_path="missing.jpg", status="Active",
+                associate_no="WF-A-NO-ENTRY",
+                associate_id="WFQ-NO-ENTRY-TODAY",
+                name="No Entry Associate",
+                contractor_name="Test Contractor",
+                joining_date=now.date(),
+                contact_no="9876543214",
+                emergency_contact="9876543215",
+                aadhaar_last4="9014",
+                photo_path="missing.jpg",
+                status="Active",
             )
             db.add(no_entry_associate)
-            db.add_all([
-                GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
-                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
-                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
-                GateTransaction(event_date=yesterday, scan_timestamp=now - timedelta(days=1),
-                    person_id="WFQ-NO-ENTRY-TODAY", person_type="ASSOCIATE", event_type="ENTRY",
-                    qr_code_scanned="WFQ-NO-ENTRY-TODAY", validation_result="ACCEPTED"),
-                GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(minutes=30),
-                    person_id="WFQ-NO-ENTRY-TODAY", person_type="ASSOCIATE", event_type="ENTRY",
-                    qr_code_scanned="WFQ-NO-ENTRY-TODAY", validation_result="REJECTED"),
-            ])
-            db.add(Visitor(
-                visitor_no="WF-V-INACTIVE-MANUAL", visitor_id="VIS-INACTIVE-MANUAL", name="Inactive Visitor",
-                company_name="Example", location="Site", host="Host", purpose="Visit", contact_no="9876543221",
-                aadhaar_last4="9021", registration_timestamp=now - timedelta(hours=2),
-                expiration_timestamp=now + timedelta(hours=2), status="Inactive",
-            ))
-            db.add(GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
-                person_id="VIS-INACTIVE-MANUAL", person_type="VISITOR", event_type="ENTRY",
-                qr_code_scanned="VIS-INACTIVE-MANUAL", validation_result="ACCEPTED"))
+            db.add_all(
+                [
+                    GateTransaction(
+                        event_date=now.date(),
+                        scan_timestamp=now - timedelta(hours=1),
+                        person_id=associate_id,
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=associate_id,
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=yesterday,
+                        scan_timestamp=now - timedelta(days=1),
+                        person_id="WFQ-NO-ENTRY-TODAY",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned="WFQ-NO-ENTRY-TODAY",
+                        validation_result="ACCEPTED",
+                    ),
+                    GateTransaction(
+                        event_date=now.date(),
+                        scan_timestamp=now - timedelta(minutes=30),
+                        person_id="WFQ-NO-ENTRY-TODAY",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned="WFQ-NO-ENTRY-TODAY",
+                        validation_result="REJECTED",
+                    ),
+                ]
+            )
+            db.add(
+                Visitor(
+                    visitor_no="WF-V-INACTIVE-MANUAL",
+                    visitor_id="VIS-INACTIVE-MANUAL",
+                    name="Inactive Visitor",
+                    company_name="Example",
+                    location="Site",
+                    host="Host",
+                    purpose="Visit",
+                    contact_no="9876543221",
+                    aadhaar_last4="9021",
+                    registration_timestamp=now - timedelta(hours=2),
+                    expiration_timestamp=now + timedelta(hours=2),
+                    status="Inactive",
+                )
+            )
+            db.add(
+                GateTransaction(
+                    event_date=now.date(),
+                    scan_timestamp=now - timedelta(hours=1),
+                    person_id="VIS-INACTIVE-MANUAL",
+                    person_type="VISITOR",
+                    event_type="ENTRY",
+                    qr_code_scanned="VIS-INACTIVE-MANUAL",
+                    validation_result="ACCEPTED",
+                )
+            )
             db.commit()
         self.login("gate-user", "gate-password-long")
         csrf = self.client.cookies["csrftoken"].value
         endpoint = "/api/gate/manual-exit"
         with patch("backend.services.gate.now_local", return_value=now):
-            inactive = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            inactive_visitor = self.client.post(endpoint, data=json.dumps({"identity": "VIS-INACTIVE-MANUAL"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            no_entry = self.client.post(endpoint, data=json.dumps({"identity": "WFQ-NO-ENTRY-TODAY"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            invalid = self.client.post(endpoint, data=json.dumps({"identity": "WFQ-NOT-A-PERSON"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
-            invalid_qr = self.client.post(endpoint, data=json.dumps({"identity": f"WFQR1-{'A' * 64}"}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            inactive = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            inactive_visitor = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": "VIS-INACTIVE-MANUAL"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            no_entry = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": "WFQ-NO-ENTRY-TODAY"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            invalid = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": "WFQ-NOT-A-PERSON"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            invalid_qr = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": f"WFQR1-{'A' * 64}"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
         self.assertEqual(inactive.json()["reason"], "ASSOCIATE_INACTIVE")
         self.assertEqual(inactive_visitor.json()["reason"], "VISITOR_INACTIVE")
         self.assertEqual(no_entry.json()["reason"], "NO_ENTRY_TODAY")
         self.assertEqual(invalid.json()["reason"], "INVALID_ID")
         self.assertEqual(invalid_qr.json()["reason"], "INVALID_ID")
-        malformed = self.client.post(endpoint, data=json.dumps([]), content_type="application/json",
-            HTTP_X_CSRFTOKEN=csrf)
+        malformed = self.client.post(
+            endpoint, data=json.dumps([]), content_type="application/json", HTTP_X_CSRFTOKEN=csrf
+        )
         self.assertEqual(malformed.status_code, 422)
         self.assertEqual(self.client.get(endpoint).status_code, 405)
         with patch("webapp.views.gate_service.process_manual_exit", side_effect=RuntimeError("database details")):
-            failed = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            failed = self.client.post(
+                endpoint,
+                data=json.dumps({"identity": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
         self.assertEqual(failed.status_code, 409)
         self.assertNotIn("database details", failed.content.decode())
         with dbmod.SessionLocal() as db:
-            self.assertEqual(db.query(GateTransaction).filter_by(
-                event_type="EXIT", validation_result="ACCEPTED"
-            ).count(), 0)
+            self.assertEqual(
+                db.query(GateTransaction).filter_by(event_type="EXIT", validation_result="ACCEPTED").count(), 0
+            )
         self.login("canteen-user", "canteen-password-long")
-        unauthorized = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
-            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        unauthorized = self.client.post(
+            endpoint,
+            data=json.dumps({"identity": associate_id}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+        )
         self.assertEqual(unauthorized.status_code, 403)
 
     def test_concurrent_manual_exit_requests_create_exactly_one_exit(self):
@@ -681,8 +1061,10 @@ class DjangoWebAdapterTests(SimpleTestCase):
 
         now = now_local().replace(hour=22, minute=0, second=0, microsecond=0)
         with TemporaryDirectory() as folder:
-            engine = create_engine(f"sqlite:///{Path(folder, 'manual-exit-race.sqlite3').as_posix()}",
-                connect_args={"check_same_thread": False, "timeout": 30})
+            engine = create_engine(
+                f"sqlite:///{Path(folder, 'manual-exit-race.sqlite3').as_posix()}",
+                connect_args={"check_same_thread": False, "timeout": 30},
+            )
             Base.metadata.create_all(engine)
             old_engine = dbmod.engine
             dbmod.engine = engine
@@ -691,16 +1073,32 @@ class DjangoWebAdapterTests(SimpleTestCase):
             with factory() as db:
                 admin = Admin(username="manual-race-gate", password_hash="unused", role="GATE")
                 db.add(admin)
-                associate = Associate(associate_no="WF-A-MANUAL-RACE", associate_id="WFQ-MANUAL-RACE",
-                    name="Concurrent Manual Exit", contractor_name="Test", joining_date=now.date(),
-                    contact_no="9876500091", emergency_contact="9876500092", aadhaar_last4="0091",
-                    photo_path="missing.jpg", status="Active")
+                associate = Associate(
+                    associate_no="WF-A-MANUAL-RACE",
+                    associate_id="WFQ-MANUAL-RACE",
+                    name="Concurrent Manual Exit",
+                    contractor_name="Test",
+                    joining_date=now.date(),
+                    contact_no="9876500091",
+                    emergency_contact="9876500092",
+                    aadhaar_last4="0091",
+                    photo_path="missing.jpg",
+                    status="Active",
+                )
                 db.add(associate)
                 db.flush()
                 admin_id = admin.id
-                db.add(GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
-                    person_id=associate.associate_id, person_type="ASSOCIATE", event_type="ENTRY",
-                    qr_code_scanned=associate.associate_id, validation_result="ACCEPTED"))
+                db.add(
+                    GateTransaction(
+                        event_date=now.date(),
+                        scan_timestamp=now - timedelta(hours=1),
+                        person_id=associate.associate_id,
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=associate.associate_id,
+                        validation_result="ACCEPTED",
+                    )
+                )
                 db.commit()
 
             barrier = Barrier(2)
@@ -712,8 +1110,11 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 session.save()
                 client.cookies["sessionid"] = session.session_key
                 barrier.wait()
-                response = client.post("/api/gate/manual-exit",
-                    data=json.dumps({"identity": "WFQ-MANUAL-RACE"}), content_type="application/json")
+                response = client.post(
+                    "/api/gate/manual-exit",
+                    data=json.dumps({"identity": "WFQ-MANUAL-RACE"}),
+                    content_type="application/json",
+                )
                 return response.status_code, response.json()
 
             try:
@@ -722,13 +1123,14 @@ class DjangoWebAdapterTests(SimpleTestCase):
                         results = list(pool.map(lambda _: process_once(), range(2)))
                 self.assertEqual([status for status, _ in results], [200, 200])
                 self.assertEqual(sorted(body["accepted"] for _, body in results), [False, True])
-                self.assertEqual(
-                    sum(body["reason"] == "ALREADY_EXITED" for _, body in results), 1
-                )
+                self.assertEqual(sum(body["reason"] == "ALREADY_EXITED" for _, body in results), 1)
                 with factory() as db:
-                    self.assertEqual(db.query(GateTransaction).filter_by(
-                        event_type="EXIT", validation_result="ACCEPTED", remark="Manual Exit"
-                    ).count(), 1)
+                    self.assertEqual(
+                        db.query(GateTransaction)
+                        .filter_by(event_type="EXIT", validation_result="ACCEPTED", remark="Manual Exit")
+                        .count(),
+                        1,
+                    )
             finally:
                 engine.dispose()
                 dbmod.engine = old_engine
@@ -739,69 +1141,116 @@ class DjangoWebAdapterTests(SimpleTestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from threading import Barrier
+
         with TemporaryDirectory() as folder:
-            engine=create_engine(f"sqlite:///{Path(folder, 'concurrent.sqlite3').as_posix()}",
-                connect_args={"check_same_thread":False,"timeout":30})
+            engine = create_engine(
+                f"sqlite:///{Path(folder, 'concurrent.sqlite3').as_posix()}",
+                connect_args={"check_same_thread": False, "timeout": 30},
+            )
             Base.metadata.create_all(engine)
-            old_engine=dbmod.engine
-            dbmod.engine=engine; dbmod.SessionLocal.configure(bind=engine)
-            associate_id="WFQ-CONCURRENT00000001"
+            old_engine = dbmod.engine
+            dbmod.engine = engine
+            dbmod.SessionLocal.configure(bind=engine)
+            associate_id = "WFQ-CONCURRENT00000001"
             with dbmod.SessionLocal() as db:
-                db.add(Associate(associate_no="WF-A-1", associate_id=associate_id, name="Concurrent Associate",
-                    contractor_name="Test Contractor", joining_date=date(2026,1,2), contact_no="9876543210",
-                    emergency_contact="9876543211", aadhaar_last4="9012", photo_path="missing.jpg", status="Active"))
+                db.add(
+                    Associate(
+                        associate_no="WF-A-1",
+                        associate_id=associate_id,
+                        name="Concurrent Associate",
+                        contractor_name="Test Contractor",
+                        joining_date=date(2026, 1, 2),
+                        contact_no="9876543210",
+                        emergency_contact="9876543211",
+                        aadhaar_last4="9012",
+                        photo_path="missing.jpg",
+                        status="Active",
+                    )
+                )
                 db.commit()
-            barrier=Barrier(2)
+            barrier = Barrier(2)
+
             def scan_once():
-                client=Client(enforce_csrf_checks=False)
-                session=client.session; session["operator"]={"id":1,"username":"gate-user","role":"GATE"}; session.save()
-                client.cookies["sessionid"]=session.session_key
+                client = Client(enforce_csrf_checks=False)
+                session = client.session
+                session["operator"] = {"id": 1, "username": "gate-user", "role": "GATE"}
+                session.save()
+                client.cookies["sessionid"] = session.session_key
                 barrier.wait()
-                response=client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}), content_type="application/json")
-                return response.status_code,response.json()
+                response = client.post(
+                    "/api/gate/scan", data=json.dumps({"qr_code": associate_id}), content_type="application/json"
+                )
+                return response.status_code, response.json()
+
             try:
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    results=list(pool.map(lambda _: scan_once(), range(2)))
-                self.assertEqual([r[0] for r in results],[200,200])
-                self.assertEqual(sorted(r[1]["accepted"] for r in results),[False,True])
+                    results = list(pool.map(lambda _: scan_once(), range(2)))
+                self.assertEqual([r[0] for r in results], [200, 200])
+                self.assertEqual(sorted(r[1]["accepted"] for r in results), [False, True])
                 with dbmod.SessionLocal() as db:
-                    self.assertEqual(db.query(GateTransaction).filter_by(validation_result="ACCEPTED").count(),1)
-                    self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(),1)
+                    self.assertEqual(db.query(GateTransaction).filter_by(validation_result="ACCEPTED").count(), 1)
+                    self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(), 1)
             finally:
-                engine.dispose(); dbmod.engine=old_engine; dbmod.SessionLocal.configure(bind=old_engine)
+                engine.dispose()
+                dbmod.engine = old_engine
+                dbmod.SessionLocal.configure(bind=old_engine)
 
     def test_visitor_registration_expiry_and_gate_rejection(self):
         from backend.config import settings as app_settings
         from cryptography.fernet import Fernet
+
         original = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         try:
             self.login("gate-user", "gate-password-long")
-            response = self.client.post("/api/visitors", data={"name":"Guest Person","company_name":"Example Co",
-                "location":"Vadodara","host":"Host Employee","purpose":"Meeting","contact_no":"9876543210",
-                "aadhaar_no":"123456789012"}, HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-            self.assertEqual(response.status_code,201,response.content)
-            visitor_id=response.json()["visitor_id"]
-            visitor_card=self.client.get(f"/api/visitors/{visitor_id}/id-card")
-            self.assertEqual(visitor_card.status_code,200,visitor_card.content[:200])
+            response = self.client.post(
+                "/api/visitors",
+                data={
+                    "name": "Guest Person",
+                    "company_name": "Example Co",
+                    "location": "Vadodara",
+                    "host": "Host Employee",
+                    "purpose": "Meeting",
+                    "contact_no": "9876543210",
+                    "aadhaar_no": "123456789012",
+                },
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            visitor_id = response.json()["visitor_id"]
+            visitor_card = self.client.get(f"/api/visitors/{visitor_id}/id-card")
+            self.assertEqual(visitor_card.status_code, 200, visitor_card.content[:200])
             from pypdf import PdfReader
-            card_pages=PdfReader(__import__("io").BytesIO(visitor_card.content)).pages
-            self.assertEqual(len(card_pages),2)
-            self.assertIn(visitor_id,card_pages[0].extract_text())
-            self.assertNotIn(visitor_id,card_pages[1].extract_text())
-            entry=self.client.post("/api/gate/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+
+            card_pages = PdfReader(__import__("io").BytesIO(visitor_card.content)).pages
+            self.assertEqual(len(card_pages), 2)
+            self.assertIn(visitor_id, card_pages[0].extract_text())
+            self.assertNotIn(visitor_id, card_pages[1].extract_text())
+            entry = self.client.post(
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": visitor_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
             self.assertTrue(entry.json()["accepted"])
             self.login("gate-user", "gate-password-long")
             with dbmod.SessionLocal() as db:
-                visitor=db.query(Visitor).filter_by(visitor_id=visitor_id).one()
-                self.assertEqual(visitor.status,"Active")
-                visitor.expiration_timestamp=now_local()-timedelta(seconds=1); db.commit()
-            scan=self.client.post("/api/gate/scan", data=json.dumps({"qr_code":visitor_id}), content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
-            self.assertFalse(scan.json()["accepted"]); self.assertEqual(scan.json()["reason"],"VISITOR_EXPIRED")
+                visitor = db.query(Visitor).filter_by(visitor_id=visitor_id).one()
+                self.assertEqual(visitor.status, "Active")
+                visitor.expiration_timestamp = now_local() - timedelta(seconds=1)
+                db.commit()
+            scan = self.client.post(
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": visitor_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
+            self.assertFalse(scan.json()["accepted"])
+            self.assertEqual(scan.json()["reason"], "VISITOR_EXPIRED")
             with dbmod.SessionLocal() as db:
-                self.assertEqual(db.query(Visitor).filter_by(visitor_id=visitor_id).one().status,"Inactive")
+                self.assertEqual(db.query(Visitor).filter_by(visitor_id=visitor_id).one().status, "Inactive")
         finally:
-            app_settings.aadhaar_encryption_key=original
+            app_settings.aadhaar_encryption_key = original
 
     def test_templates_render_workforce360_branding(self):
         page = self.client.get("/")
@@ -841,9 +1290,20 @@ class DjangoWebAdapterTests(SimpleTestCase):
     def test_associate_contact_search_uses_joining_date_order_and_pagination(self):
         with dbmod.SessionLocal() as db:
             for suffix, joined in (("1", date(2026, 1, 1)), ("2", date(2026, 4, 1)), ("3", date(2026, 2, 1))):
-                db.add(Associate(associate_no=f"WF-A-S{suffix}", associate_id=f"WFQ-SORT{suffix}", name=f"Associate {suffix}",
-                    contractor_name="Test Contractor", joining_date=joined, contact_no=f"98765432{suffix}0",
-                    emergency_contact="9876543219", aadhaar_last4="9012", photo_path="missing.jpg", status="Active"))
+                db.add(
+                    Associate(
+                        associate_no=f"WF-A-S{suffix}",
+                        associate_id=f"WFQ-SORT{suffix}",
+                        name=f"Associate {suffix}",
+                        contractor_name="Test Contractor",
+                        joining_date=joined,
+                        contact_no=f"98765432{suffix}0",
+                        emergency_contact="9876543219",
+                        aadhaar_last4="9012",
+                        photo_path="missing.jpg",
+                        status="Active",
+                    )
+                )
             db.commit()
         self.login()
         first = self.client.get("/api/associates?contact_no=98765432&page=1&page_size=2")
@@ -865,10 +1325,22 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 ("4", datetime.combine(today - timedelta(days=1), time.max, tzinfo=now.tzinfo), "Inactive"),
             )
             for suffix, registered, status in visitors:
-                db.add(Visitor(visitor_no=f"V-S{suffix}", visitor_id=f"WFV-SORT{suffix}", name=f"Visitor {suffix}",
-                    company_name="Example", location="Site", host="Host", purpose="Visit", contact_no=f"98765432{suffix}1",
-                    aadhaar_last4="9012", registration_timestamp=registered, expiration_timestamp=now + timedelta(days=1),
-                    status=status))
+                db.add(
+                    Visitor(
+                        visitor_no=f"V-S{suffix}",
+                        visitor_id=f"WFV-SORT{suffix}",
+                        name=f"Visitor {suffix}",
+                        company_name="Example",
+                        location="Site",
+                        host="Host",
+                        purpose="Visit",
+                        contact_no=f"98765432{suffix}1",
+                        aadhaar_last4="9012",
+                        registration_timestamp=registered,
+                        expiration_timestamp=now + timedelta(days=1),
+                        status=status,
+                    )
+                )
             db.commit()
         self.login("gate-user", "gate-password-long")
         first = self.client.get("/api/visitors?page=1&page_size=1")
@@ -908,10 +1380,22 @@ class DjangoWebAdapterTests(SimpleTestCase):
         )
         with dbmod.SessionLocal() as db:
             for index, (visitor_id, registered) in enumerate(records, start=1):
-                db.add(Visitor(visitor_no=f"V-{index}", visitor_id=visitor_id, name=visitor_id,
-                    company_name="Example", location="Site", host="Host", purpose="Visit", contact_no=f"900000000{index}",
-                    aadhaar_last4="9012", registration_timestamp=registered,
-                    expiration_timestamp=now + timedelta(days=1), status="Active"))
+                db.add(
+                    Visitor(
+                        visitor_no=f"V-{index}",
+                        visitor_id=visitor_id,
+                        name=visitor_id,
+                        company_name="Example",
+                        location="Site",
+                        host="Host",
+                        purpose="Visit",
+                        contact_no=f"900000000{index}",
+                        aadhaar_last4="9012",
+                        registration_timestamp=registered,
+                        expiration_timestamp=now + timedelta(days=1),
+                        status="Active",
+                    )
+                )
             db.commit()
         self.login("gate-user", "gate-password-long")
 
@@ -926,20 +1410,33 @@ class DjangoWebAdapterTests(SimpleTestCase):
             "/api/visitors?date_mode=custom_range&start_date=2024-02-29&end_date=2024-03-01&page_size=10"
         )
         self.assertEqual({row["visitor_id"] for row in custom.json()["items"]}, {"FEB-LEAP", "MAR-FIRST"})
-        contact = self.client.get(
-            "/api/visitors?date_mode=month&month=2&year=2024&contact_no=9000000002&page_size=10"
-        )
+        contact = self.client.get("/api/visitors?date_mode=month&month=2&year=2024&contact_no=9000000002&page_size=10")
         self.assertEqual([row["visitor_id"] for row in contact.json()["items"]], ["FEB-LEAP"])
 
     def test_gate_and_canteen_histories_sort_by_scan_timestamp_across_pages(self):
         now = now_local()
         with dbmod.SessionLocal() as db:
             for index, scanned in ((1, now - timedelta(minutes=5)), (2, now)):
-                db.add(GateTransaction(event_date=now.date(), scan_timestamp=scanned, person_id=f"WFQ-H{index}",
-                    person_type="ASSOCIATE", event_type="ENTRY", qr_code_scanned=f"WFQ-H{index}",
-                    validation_result="ACCEPTED"))
-                db.add(CanteenTransaction(person_id=f"WFQ-C{index}", person_type="ASSOCIATE", business_date=now.date(),
-                    scan_timestamp=scanned, scan_result="ACCEPTED"))
+                db.add(
+                    GateTransaction(
+                        event_date=now.date(),
+                        scan_timestamp=scanned,
+                        person_id=f"WFQ-H{index}",
+                        person_type="ASSOCIATE",
+                        event_type="ENTRY",
+                        qr_code_scanned=f"WFQ-H{index}",
+                        validation_result="ACCEPTED",
+                    )
+                )
+                db.add(
+                    CanteenTransaction(
+                        person_id=f"WFQ-C{index}",
+                        person_type="ASSOCIATE",
+                        business_date=now.date(),
+                        scan_timestamp=scanned,
+                        scan_result="ACCEPTED",
+                    )
+                )
             db.commit()
         self.login("gate-user", "gate-password-long")
         gate = self.client.get("/api/gate/transactions?page=1&page_size=1")
@@ -1046,9 +1543,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
         )
         gate_next_page = self.client.get("/api/gate/transactions?default_today=1&page=2&page_size=2")
         self.assertEqual([row["person_id"] for row in gate_next_page.json()["items"]], ["GATE-TODAY-OLD"])
-        gate_historical = self.client.get(
-            f"/api/gate/transactions?default_today=1&event_date={yesterday.isoformat()}"
-        )
+        gate_historical = self.client.get(f"/api/gate/transactions?default_today=1&event_date={yesterday.isoformat()}")
         self.assertEqual([row["person_id"] for row in gate_historical.json()["items"]], ["GATE-YESTERDAY"])
         gate_combined = self.client.get(
             "/api/gate/transactions?default_today=1&event_date="
@@ -1161,7 +1656,9 @@ class DjangoWebAdapterTests(SimpleTestCase):
             {row["person_id"] for row in gate_february.json()["items"]},
             {"GATE-FEB-28", "GATE-FEB-29"},
         )
-        gate_combined = self.client.get("/api/gate/transactions?date_mode=today&person_id=GATE-TODAY-NEW&event_type=EXIT")
+        gate_combined = self.client.get(
+            "/api/gate/transactions?date_mode=today&person_id=GATE-TODAY-NEW&event_type=EXIT"
+        )
         self.assertEqual([row["person_id"] for row in gate_combined.json()["items"]], ["GATE-TODAY-NEW"])
         gate_report = self.client.get(
             f"/api/gate/report?date_mode=custom_range&start_date={yesterday}&end_date={today}"
@@ -1292,6 +1789,44 @@ class DjangoWebAdapterTests(SimpleTestCase):
             {f"CANTEEN-{suffix}" for _, suffix in dates} | {"CANTEEN-TODAY-NEWER-ID"},
         )
 
+    def test_gate_calendar_date_filters_respect_local_midnight_and_legacy_business_date(self):
+        from backend.services.timezone import business_date_for, site_tz, today_local
+
+        today = today_local()
+        yesterday = today - timedelta(days=1)
+        late_yesterday = datetime.combine(yesterday, time(23, 30), tzinfo=site_tz())
+        early_today = datetime.combine(today, time(0, 30), tzinfo=site_tz())
+        self.assertEqual(business_date_for(early_today), yesterday)
+        with dbmod.SessionLocal() as db:
+            db.add_all([
+                GateTransaction(
+                    event_date=yesterday, scan_timestamp=late_yesterday,
+                    person_id="GATE-PREVIOUS-CALENDAR-DAY", person_type="ASSOCIATE",
+                    event_type="ENTRY", qr_code_scanned="GATE-PREVIOUS-CALENDAR-DAY",
+                    validation_result="ACCEPTED",
+                ),
+                GateTransaction(
+                    event_date=yesterday, scan_timestamp=early_today,
+                    person_id="GATE-EARLY-TODAY", person_type="ASSOCIATE",
+                    event_type="ENTRY", qr_code_scanned="GATE-EARLY-TODAY",
+                    validation_result="ACCEPTED",
+                ),
+            ])
+            db.commit()
+
+        self.login()
+        today_rows = self.client.get("/api/gate/transactions?date_mode=today").json()["items"]
+        self.assertEqual([row["person_id"] for row in today_rows], ["GATE-EARLY-TODAY"])
+        yesterday_rows = self.client.get("/api/gate/transactions?date_mode=yesterday").json()["items"]
+        self.assertEqual([row["person_id"] for row in yesterday_rows], ["GATE-PREVIOUS-CALENDAR-DAY"])
+        scanner_rows = self.client.get("/api/gate/transactions?today_only=1").json()["items"]
+        self.assertEqual([row["person_id"] for row in scanner_rows], ["GATE-EARLY-TODAY"])
+        legacy_rows = self.client.get(f"/api/gate/transactions?event_date={yesterday.isoformat()}").json()["items"]
+        self.assertEqual(
+            {row["person_id"] for row in legacy_rows},
+            {"GATE-PREVIOUS-CALENDAR-DAY", "GATE-EARLY-TODAY"},
+        )
+
     def test_scanner_activity_headings_are_standardized(self):
         self.login()
         response = self.client.get("/")
@@ -1311,24 +1846,41 @@ class DjangoWebAdapterTests(SimpleTestCase):
         model_columns = set(CanteenModel.__table__.columns.keys())
         self.assertIn("person_id", model_columns)
         self.assertNotIn("worker_id", model_columns)
-        database_columns = {column["name"]: column for column in inspect(dbmod.engine).get_columns("canteen_transactions")}
+        database_columns = {
+            column["name"]: column for column in inspect(dbmod.engine).get_columns("canteen_transactions")
+        }
         self.assertIn("person_id", database_columns)
         self.assertNotIn("worker_id", database_columns)
         self.assertEqual(database_columns["person_type"]["default"], "'ASSOCIATE'")
 
         now = now_local()
         with dbmod.SessionLocal() as db:
-            db.execute(text(
-                "INSERT INTO canteen_transactions "
-                "(person_id, business_date, scan_timestamp, scan_result) "
-                "VALUES ('DB-DEFAULT', :business_date, :scan_timestamp, 'ACCEPTED')"
-            ), {"business_date": now.date(), "scan_timestamp": now})
-            db.add_all([
-                CanteenModel(person_id="DB-VISITOR", person_type="VISITOR", business_date=now.date(),
-                    scan_timestamp=now, scan_result="ACCEPTED"),
-                CanteenModel(person_id="DB-ASSOCIATE", person_type="ASSOCIATE", business_date=now.date(),
-                    scan_timestamp=now, scan_result="ACCEPTED"),
-            ])
+            db.execute(
+                text(
+                    "INSERT INTO canteen_transactions "
+                    "(person_id, business_date, scan_timestamp, scan_result) "
+                    "VALUES ('DB-DEFAULT', :business_date, :scan_timestamp, 'ACCEPTED')"
+                ),
+                {"business_date": now.date(), "scan_timestamp": now},
+            )
+            db.add_all(
+                [
+                    CanteenModel(
+                        person_id="DB-VISITOR",
+                        person_type="VISITOR",
+                        business_date=now.date(),
+                        scan_timestamp=now,
+                        scan_result="ACCEPTED",
+                    ),
+                    CanteenModel(
+                        person_id="DB-ASSOCIATE",
+                        person_type="ASSOCIATE",
+                        business_date=now.date(),
+                        scan_timestamp=now,
+                        scan_result="ACCEPTED",
+                    ),
+                ]
+            )
             db.commit()
             self.assertEqual(db.query(CanteenModel).filter_by(person_id="DB-DEFAULT").one().person_type, "ASSOCIATE")
 
@@ -1338,14 +1890,16 @@ class DjangoWebAdapterTests(SimpleTestCase):
         self.assertEqual([row["person_id"] for row in filtered.json()["items"]], ["DB-DEFAULT"])
         report = self.client.get(f"/api/canteen/report?report_date={now.date().isoformat()}")
         self.assertEqual(report.status_code, 200)
-        self.assertEqual({row["person_id"] for row in report.json()["transactions"]},
-                         {"DB-DEFAULT", "DB-VISITOR", "DB-ASSOCIATE"})
+        self.assertEqual(
+            {row["person_id"] for row in report.json()["transactions"]}, {"DB-DEFAULT", "DB-VISITOR", "DB-ASSOCIATE"}
+        )
         self.assertEqual(report.json()["unique_associates"], 2)
         self.assertEqual(report.json()["unique_visitors"], 1)
 
     def test_development_server_is_loopback_only_and_accepts_an_alternate_port(self):
         from django.core.management.base import CommandError
         from webapp.management.commands.runserver import local_addrport
+
         self.assertEqual(local_addrport(None), "127.0.0.1:8000")
         self.assertEqual(local_addrport("8010"), "127.0.0.1:8010")
         self.assertEqual(local_addrport("localhost:8123"), "127.0.0.1:8123")
@@ -1357,23 +1911,42 @@ class DjangoWebAdapterTests(SimpleTestCase):
         from cryptography.fernet import Fernet
         from PIL import Image
         import io, tempfile
+
         response = self.login()
         token = response.json()["csrf_token"]
-        original_key, original_secret, original_upload = app_settings.aadhaar_encryption_key, app_settings.effective_associate_secret, app_settings.upload_dir
+        original_key, original_secret, original_upload = (
+            app_settings.aadhaar_encryption_key,
+            app_settings.effective_associate_secret,
+            app_settings.upload_dir,
+        )
         tmp = tempfile.TemporaryDirectory()
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         app_settings.worker_id_secret = "w" * 40
         app_settings.upload_dir = __import__("pathlib").Path(tmp.name)
-        buffer = io.BytesIO(); Image.new("RGB", (100, 140), (70, 90, 110)).save(buffer, "JPEG")
+        buffer = io.BytesIO()
+        Image.new("RGB", (100, 140), (70, 90, 110)).save(buffer, "JPEG")
         try:
-            response = self.client.post("/api/associates", data={"name":"Test Associate", "contractor_name":"Test Contractor",
-                "joining_date":"2026-01-02", "contact_no":"9876543210", "emergency_contact":"9876543211",
-                "aadhaar_no":"123456789012", "photo":__import__("django.core.files.uploadedfile", fromlist=["SimpleUploadedFile"]).SimpleUploadedFile("photo.jpg", buffer.getvalue(), content_type="image/jpeg")},
-                HTTP_X_CSRFTOKEN=token)
+            response = self.client.post(
+                "/api/associates",
+                data={
+                    "name": "Test Associate",
+                    "contractor_name": "Test Contractor",
+                    "joining_date": "2026-01-02",
+                    "contact_no": "9876543210",
+                    "emergency_contact": "9876543211",
+                    "aadhaar_no": "123456789012",
+                    "photo": __import__(
+                        "django.core.files.uploadedfile", fromlist=["SimpleUploadedFile"]
+                    ).SimpleUploadedFile("photo.jpg", buffer.getvalue(), content_type="image/jpeg"),
+                },
+                HTTP_X_CSRFTOKEN=token,
+            )
             self.assertEqual(response.status_code, 201, response.content)
             record = response.json()
             # New format: WF-A-{seq}
-            self.assertTrue(record["associate_no"].startswith("WF-A-"), f"Expected WF-A- prefix, got {record['associate_no']}")
+            self.assertTrue(
+                record["associate_no"].startswith("WF-A-"), f"Expected WF-A- prefix, got {record['associate_no']}"
+            )
             self.assertEqual(record["aadhaar_masked"], "XXXX XXXX 9012")
             # Should have both associate and worker aliases
             self.assertIn("associate_id", record)
@@ -1385,15 +1958,25 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 self.assertTrue(qr_value.startswith("WFQR1-"))
                 self.assertIs(resolve_associate_qr(db, qr_value), saved_associate)
                 self.assertEqual(saved_associate.qr_credential_status, "ACTIVE")
-            card=self.client.get(f"/api/associates/{record['associate_id']}/id-card")
-            self.assertEqual(card.status_code,200,card.content[:200])
+            card = self.client.get(f"/api/associates/{record['associate_id']}/id-card")
+            self.assertEqual(card.status_code, 200, card.content[:200])
             from pypdf import PdfReader
-            self.assertEqual(len(PdfReader(__import__("io").BytesIO(card.content)).pages),2)
-            changed=self.client.patch(f"/api/associates/{record['associate_id']}/status",data=json.dumps({"status":"Inactive"}),
-                content_type="application/json",HTTP_X_CSRFTOKEN=token)
-            self.assertEqual(changed.status_code,200); self.assertEqual(changed.json()["status"],"Inactive")
+
+            self.assertEqual(len(PdfReader(__import__("io").BytesIO(card.content)).pages), 2)
+            changed = self.client.patch(
+                f"/api/associates/{record['associate_id']}/status",
+                data=json.dumps({"status": "Inactive"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=token,
+            )
+            self.assertEqual(changed.status_code, 200)
+            self.assertEqual(changed.json()["status"], "Inactive")
         finally:
-            app_settings.aadhaar_encryption_key, app_settings.worker_id_secret, app_settings.upload_dir = original_key, original_secret, original_upload
+            app_settings.aadhaar_encryption_key, app_settings.worker_id_secret, app_settings.upload_dir = (
+                original_key,
+                original_secret,
+                original_upload,
+            )
             tmp.cleanup()
 
     def test_associate_registration_fails_closed_when_aadhaar_duplicate_check_cannot_decrypt(self):
@@ -1410,16 +1993,28 @@ class DjangoWebAdapterTests(SimpleTestCase):
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         app_settings.upload_dir = __import__("pathlib").Path(tmp.name)
         with dbmod.SessionLocal() as db:
-            db.query(Associate).filter_by(associate_id="WFQ-TEST00000000000001").one().aadhaar_encrypted = "unreadable-ciphertext"
+            db.query(Associate).filter_by(
+                associate_id="WFQ-TEST00000000000001"
+            ).one().aadhaar_encrypted = "unreadable-ciphertext"
             db.add(Sequence(name="associate_no", value=1))
             db.commit()
-        image = io.BytesIO(); Image.new("RGB", (100, 140), (40, 60, 80)).save(image, "JPEG")
+        image = io.BytesIO()
+        Image.new("RGB", (100, 140), (40, 60, 80)).save(image, "JPEG")
         try:
             with self.assertLogs("backend.services.aadhaar", level="ERROR") as logs:
-                response = self.client.post("/api/associates", data={"name":"Potential Duplicate", "contractor_name":"Test Contractor",
-                    "joining_date":"2026-01-03", "contact_no":"9876543212", "emergency_contact":"9876543213",
-                    "aadhaar_no":"000000009012", "photo":SimpleUploadedFile("photo.jpg", image.getvalue(), content_type="image/jpeg")},
-                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+                response = self.client.post(
+                    "/api/associates",
+                    data={
+                        "name": "Potential Duplicate",
+                        "contractor_name": "Test Contractor",
+                        "joining_date": "2026-01-03",
+                        "contact_no": "9876543212",
+                        "emergency_contact": "9876543213",
+                        "aadhaar_no": "000000009012",
+                        "photo": SimpleUploadedFile("photo.jpg", image.getvalue(), content_type="image/jpeg"),
+                    },
+                    HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+                )
             self.assertEqual(response.status_code, 503)
             self.assertNotIn("000000009012", "".join(logs.output))
             with dbmod.SessionLocal() as db:
@@ -1432,19 +2027,39 @@ class DjangoWebAdapterTests(SimpleTestCase):
         from backend.services.aadhaar import has_duplicate_aadhaar
         from backend.config import settings as app_settings
         from cryptography.fernet import Fernet
+
         old_key = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         try:
             with dbmod.SessionLocal() as db:
-                first = Associate(associate_no="WF-A-11", associate_id="WFQ-AADHAAR-11", name="One",
-                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543211",
-                    emergency_contact="9876543201", aadhaar_encrypted=encrypt_aadhaar("111122223456"),
-                    aadhaar_last4="3456", photo_path="one.jpg", status="Inactive")
-                second = Associate(associate_no="WF-A-12", associate_id="WFQ-AADHAAR-12", name="Two",
-                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543212",
-                    emergency_contact="9876543202", aadhaar_encrypted=encrypt_aadhaar("999988883456"),
-                    aadhaar_last4="3456", photo_path="two.jpg", status="Active")
-                db.add_all([first, second]); db.commit()
+                first = Associate(
+                    associate_no="WF-A-11",
+                    associate_id="WFQ-AADHAAR-11",
+                    name="One",
+                    contractor_name="C",
+                    joining_date=date(2026, 1, 1),
+                    contact_no="9876543211",
+                    emergency_contact="9876543201",
+                    aadhaar_encrypted=encrypt_aadhaar("111122223456"),
+                    aadhaar_last4="3456",
+                    photo_path="one.jpg",
+                    status="Inactive",
+                )
+                second = Associate(
+                    associate_no="WF-A-12",
+                    associate_id="WFQ-AADHAAR-12",
+                    name="Two",
+                    contractor_name="C",
+                    joining_date=date(2026, 1, 1),
+                    contact_no="9876543212",
+                    emergency_contact="9876543202",
+                    aadhaar_encrypted=encrypt_aadhaar("999988883456"),
+                    aadhaar_last4="3456",
+                    photo_path="two.jpg",
+                    status="Active",
+                )
+                db.add_all([first, second])
+                db.commit()
                 self.assertTrue(has_duplicate_aadhaar(db, Associate, "9999 8888 3456"))
                 self.assertFalse(has_duplicate_aadhaar(db, Associate, "777766663456"))
                 self.assertFalse(has_duplicate_aadhaar(db, Associate, "999988883456", exclude_id=second.id))
@@ -1465,8 +2080,10 @@ class DjangoWebAdapterTests(SimpleTestCase):
         old_key = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         with TemporaryDirectory() as folder:
-            engine = create_engine(f"sqlite:///{Path(folder, 'aadhaar-race.sqlite3').as_posix()}",
-                connect_args={"check_same_thread":False,"timeout":30})
+            engine = create_engine(
+                f"sqlite:///{Path(folder, 'aadhaar-race.sqlite3').as_posix()}",
+                connect_args={"check_same_thread": False, "timeout": 30},
+            )
             Base.metadata.create_all(engine)
             factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
             barrier = Barrier(2)
@@ -1478,10 +2095,21 @@ class DjangoWebAdapterTests(SimpleTestCase):
                     if has_duplicate_aadhaar(db, Associate, "123456789012"):
                         db.rollback()
                         return False
-                    db.add(Associate(associate_no=f"WF-A-{index}", associate_id=f"WFQ-RACE-{index}", name="Race",
-                        contractor_name="C", joining_date=date(2026,1,1), contact_no=f"98765432{index:02d}",
-                        emergency_contact=f"98765000{index:02d}", aadhaar_encrypted=encrypt_aadhaar("123456789012"),
-                        aadhaar_last4="9012", photo_path="race.jpg", status="Active"))
+                    db.add(
+                        Associate(
+                            associate_no=f"WF-A-{index}",
+                            associate_id=f"WFQ-RACE-{index}",
+                            name="Race",
+                            contractor_name="C",
+                            joining_date=date(2026, 1, 1),
+                            contact_no=f"98765432{index:02d}",
+                            emergency_contact=f"98765000{index:02d}",
+                            aadhaar_encrypted=encrypt_aadhaar("123456789012"),
+                            aadhaar_last4="9012",
+                            photo_path="race.jpg",
+                            status="Active",
+                        )
+                    )
                     db.commit()
                     return True
 
@@ -1508,14 +2136,38 @@ class DjangoWebAdapterTests(SimpleTestCase):
             app_settings.aadhaar_encryption_key = old_key
             app_settings.aadhaar_encryption_key_previous = ""
             with dbmod.SessionLocal() as db:
-                db.add(Associate(associate_no="WF-A-ROTATE", associate_id="WFQ-ROTATE", name="Rotation",
-                    contractor_name="C", joining_date=date(2026,1,1), contact_no="9876543261",
-                    emergency_contact="9876543262", aadhaar_encrypted=encrypt_aadhaar("123456789012"),
-                    aadhaar_last4="9012", photo_path="rotate.jpg", status="Active"))
-                db.add(Visitor(visitor_no="WF-V-ROTATE", visitor_id="VIS-ROTATE", name="Rotation",
-                    company_name="C", location="Site", host="Host", purpose="Test", contact_no="9876543263",
-                    aadhaar_encrypted=encrypt_aadhaar("987654321098"), aadhaar_last4="1098",
-                    registration_timestamp=now_local(), expiration_timestamp=now_local()+timedelta(days=1), status="Active"))
+                db.add(
+                    Associate(
+                        associate_no="WF-A-ROTATE",
+                        associate_id="WFQ-ROTATE",
+                        name="Rotation",
+                        contractor_name="C",
+                        joining_date=date(2026, 1, 1),
+                        contact_no="9876543261",
+                        emergency_contact="9876543262",
+                        aadhaar_encrypted=encrypt_aadhaar("123456789012"),
+                        aadhaar_last4="9012",
+                        photo_path="rotate.jpg",
+                        status="Active",
+                    )
+                )
+                db.add(
+                    Visitor(
+                        visitor_no="WF-V-ROTATE",
+                        visitor_id="VIS-ROTATE",
+                        name="Rotation",
+                        company_name="C",
+                        location="Site",
+                        host="Host",
+                        purpose="Test",
+                        contact_no="9876543263",
+                        aadhaar_encrypted=encrypt_aadhaar("987654321098"),
+                        aadhaar_last4="1098",
+                        registration_timestamp=now_local(),
+                        expiration_timestamp=now_local() + timedelta(days=1),
+                        status="Active",
+                    )
+                )
                 db.commit()
             app_settings.aadhaar_encryption_key = new_key
             app_settings.aadhaar_encryption_key_previous = old_key
@@ -1535,28 +2187,42 @@ class DjangoWebAdapterTests(SimpleTestCase):
         from backend.services.visitors import register_visitor
         from backend.config import settings as app_settings
         from cryptography.fernet import Fernet
+
         old_key = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
-        common = dict(name="Visitor", company_name="Co", location="Site", host="Host", purpose="Visit",
-                      contact_no="9876543299", photo_path=None, operator_id=1)
+        common = dict(
+            name="Visitor",
+            company_name="Co",
+            location="Site",
+            host="Host",
+            purpose="Visit",
+            contact_no="9876543299",
+            photo_path=None,
+            operator_id=1,
+        )
         try:
             with dbmod.SessionLocal() as db:
-                first = register_visitor(db, **common, aadhaar_no="111122223456"); db.commit()
-                first.status = "Inactive"; db.commit()
-                different = register_visitor(db, **{**common, "contact_no":"9876543288"}, aadhaar_no="999988883456")
+                first = register_visitor(db, **common, aadhaar_no="111122223456")
+                db.commit()
+                first.status = "Inactive"
+                db.commit()
+                different = register_visitor(db, **{**common, "contact_no": "9876543288"}, aadhaar_no="999988883456")
                 db.commit()
                 self.assertNotEqual(first.id, different.id)
                 with self.assertRaisesRegex(ValueError, "Aadhaar number already"):
-                    register_visitor(db, **{**common, "contact_no":"9876543277"}, aadhaar_no="999988883456")
+                    register_visitor(db, **{**common, "contact_no": "9876543277"}, aadhaar_no="999988883456")
         finally:
             app_settings.aadhaar_encryption_key = old_key
 
     def test_random_associate_qr_is_revocable_and_scanners_accept_only_current_token(self):
         from backend.config import settings as app_settings
+        from backend.services.timezone import now_local
         from cryptography.fernet import Fernet
+
         old_key = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         associate_id = self.add_associate()
+        gate_scan_time = now_local().replace(hour=7, minute=30, second=0, microsecond=0)
         try:
             with dbmod.SessionLocal() as db:
                 associate = db.query(Associate).filter_by(associate_id=associate_id).one()
@@ -1565,8 +2231,12 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 self.assertIs(resolve_associate_qr(db, legacy_token), associate)
             self.login()
             headers = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
-            rotated = self.client.post(f"/api/associates/{associate_id}/qr-credential",
-                data=json.dumps({"action":"regenerate"}), content_type="application/json", **headers)
+            rotated = self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "regenerate"}),
+                content_type="application/json",
+                **headers,
+            )
             self.assertEqual(rotated.status_code, 200, rotated.content)
             self.assertEqual(rotated.json()["credential_version"], 2)
             with dbmod.SessionLocal() as db:
@@ -1576,39 +2246,66 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 self.assertTrue(current_token.startswith("WFQR2-"))
                 self.assertNotIn("123456789012", current_token)
                 import hashlib
+
                 self.assertEqual(associate.qr_token_hash, hashlib.sha256(current_token.encode()).hexdigest())
                 self.assertNotEqual(associate.qr_token_encrypted, current_token)
-                self.assertEqual(db.query(AssociateQrCredentialEvent).filter_by(associate_id=associate.id, action="REGENERATED").count(), 1)
+                self.assertEqual(
+                    db.query(AssociateQrCredentialEvent)
+                    .filter_by(associate_id=associate.id, action="REGENERATED")
+                    .count(),
+                    1,
+                )
             self.login("gate-user", "gate-password-long")
             csrf = self.client.cookies["csrftoken"].value
-            rejected_legacy = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":associate_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            rejected_legacy = self.client.post(
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
             self.assertFalse(rejected_legacy.json()["accepted"])
-            accepted_current = self.client.post("/api/gate/scan", data=json.dumps({"qr_code":current_token}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            with patch("backend.services.gate.now_local", return_value=gate_scan_time):
+                accepted_current = self.client.post(
+                    "/api/gate/scan",
+                    data=json.dumps({"qr_code": current_token}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
             self.assertTrue(accepted_current.json()["accepted"])
             with dbmod.SessionLocal() as db:
-                scan_event = db.query(GateTransaction).filter_by(person_id=associate_id, validation_result="ACCEPTED").one()
+                scan_event = (
+                    db.query(GateTransaction).filter_by(person_id=associate_id, validation_result="ACCEPTED").one()
+                )
                 self.assertNotEqual(scan_event.qr_code_scanned, current_token)
                 self.assertEqual(scan_event.qr_code_scanned, associate_id)
-            from backend.services.timezone import now_local
-            canteen_time = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
+            canteen_time = gate_scan_time.replace(hour=8, minute=0)
             self.login("canteen-user", "canteen-password-long")
             csrf = self.client.cookies["csrftoken"].value
             with patch("backend.services.canteen.now_local", return_value=canteen_time):
-                canteen_accept = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":current_token}),
-                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+                canteen_accept = self.client.post(
+                    "/api/canteen/scan",
+                    data=json.dumps({"qr_code": current_token}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
             self.assertTrue(canteen_accept.json()["accepted"], canteen_accept.content)
             self.login()
-            revoked = self.client.post(f"/api/associates/{associate_id}/qr-credential",
-                data=json.dumps({"action":"revoke"}), content_type="application/json",
-                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+            revoked = self.client.post(
+                f"/api/associates/{associate_id}/qr-credential",
+                data=json.dumps({"action": "revoke"}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value,
+            )
             self.assertEqual(revoked.status_code, 200)
             self.login("canteen-user", "canteen-password-long")
             csrf = self.client.cookies["csrftoken"].value
             with patch("backend.services.canteen.now_local", return_value=canteen_time):
-                scan = self.client.post("/api/canteen/scan", data=json.dumps({"qr_code":current_token}),
-                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+                scan = self.client.post(
+                    "/api/canteen/scan",
+                    data=json.dumps({"qr_code": current_token}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
             self.assertFalse(scan.json()["accepted"])
             self.assertEqual(scan.json()["reason"], "PERSON_NOT_FOUND")
         finally:
@@ -1623,7 +2320,7 @@ class DjangoWebAdapterTests(SimpleTestCase):
         old_key = app_settings.aadhaar_encryption_key
         app_settings.aadhaar_encryption_key = Fernet.generate_key().decode()
         associate_id = self.add_associate()
-        now = now_local()
+        now = now_local().replace(hour=8, minute=30, second=0, microsecond=0)
         today = now.date()
         try:
             with dbmod.SessionLocal() as db:
@@ -1639,14 +2336,27 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 internal_id = associate.id
                 original_name = associate.name
                 original_contact = associate.contact_no
-                db.add_all([
-                    GateTransaction(event_date=today, scan_timestamp=now - timedelta(hours=1),
-                                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
-                                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
-                    CanteenTransaction(person_id=associate_id, person_type="ASSOCIATE", business_date=today,
-                                       scan_timestamp=now - timedelta(minutes=30), scan_result="ACCEPTED",
-                                       meal_type="Breakfast"),
-                ])
+                db.add_all(
+                    [
+                        GateTransaction(
+                            event_date=today,
+                            scan_timestamp=now - timedelta(hours=1),
+                            person_id=associate_id,
+                            person_type="ASSOCIATE",
+                            event_type="ENTRY",
+                            qr_code_scanned=associate_id,
+                            validation_result="ACCEPTED",
+                        ),
+                        CanteenTransaction(
+                            person_id=associate_id,
+                            person_type="ASSOCIATE",
+                            business_date=today,
+                            scan_timestamp=now - timedelta(minutes=30),
+                            scan_result="ACCEPTED",
+                            meal_type="Breakfast",
+                        ),
+                    ]
+                )
                 db.commit()
 
             self.login("gate-user", "gate-password-long")
@@ -1684,9 +2394,9 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 self.assertEqual(db.query(Associate).count(), 1)
                 self.assertIsNone(resolve_associate_qr(db, old_qr))
                 self.assertIs(resolve_associate_qr(db, new_qr), associate)
-                audit = db.query(AssociateQrCredentialEvent).filter_by(
-                    associate_id=internal_id, action="REPLACED"
-                ).one()
+                audit = (
+                    db.query(AssociateQrCredentialEvent).filter_by(associate_id=internal_id, action="REPLACED").one()
+                )
                 self.assertEqual(audit.previous_associate_id, associate_id)
                 self.assertEqual(audit.new_associate_id, new_id)
                 self.assertEqual(audit.previous_qr_token_hash, old_hash)
@@ -1702,19 +2412,26 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.login("gate-user", "gate-password-long")
             csrf = self.client.cookies["csrftoken"].value
             old_scan = self.client.post(
-                "/api/gate/scan", data=json.dumps({"qr_code": old_qr}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": old_qr}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
             )
             self.assertFalse(old_scan.json()["accepted"])
             old_id_scan = self.client.post(
-                "/api/gate/scan", data=json.dumps({"qr_code": associate_id}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                "/api/gate/scan",
+                data=json.dumps({"qr_code": associate_id}),
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
             )
             self.assertFalse(old_id_scan.json()["accepted"])
-            new_scan = self.client.post(
-                "/api/gate/scan", data=json.dumps({"qr_code": new_qr}),
-                content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
-            )
+            with patch("backend.services.gate.now_local", return_value=now):
+                new_scan = self.client.post(
+                    "/api/gate/scan",
+                    data=json.dumps({"qr_code": new_qr}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
+                )
             self.assertTrue(new_scan.json()["accepted"])
             self.assertEqual(new_scan.json()["person"]["person_id"], new_id)
 
@@ -1739,15 +2456,19 @@ class DjangoWebAdapterTests(SimpleTestCase):
             csrf = self.client.cookies["csrftoken"].value
             with patch("backend.services.canteen.now_local", return_value=canteen_time):
                 old_canteen_scan = self.client.post(
-                    "/api/canteen/scan", data=json.dumps({"qr_code": old_qr}),
-                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                    "/api/canteen/scan",
+                    data=json.dumps({"qr_code": old_qr}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
                 )
             self.assertFalse(old_canteen_scan.json()["accepted"])
             self.assertEqual(old_canteen_scan.json()["reason"], "PERSON_NOT_FOUND")
             with patch("backend.services.canteen.now_local", return_value=canteen_time):
                 new_canteen_scan = self.client.post(
-                    "/api/canteen/scan", data=json.dumps({"qr_code": new_qr}),
-                    content_type="application/json", HTTP_X_CSRFTOKEN=csrf,
+                    "/api/canteen/scan",
+                    data=json.dumps({"qr_code": new_qr}),
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=csrf,
                 )
             self.assertFalse(new_canteen_scan.json()["accepted"])
             self.assertEqual(new_canteen_scan.json()["reason"], "MEAL_ALREADY_CONSUMED")
@@ -1792,7 +2513,8 @@ class DjangoWebAdapterTests(SimpleTestCase):
             blocked = self.client.post(
                 f"/api/associates/{associate_id}/qr-credential",
                 data=json.dumps({"action": "replace", "reason": "Lost ID Card"}),
-                content_type="application/json", **headers,
+                content_type="application/json",
+                **headers,
             )
             self.assertEqual(blocked.status_code, 409)
             with dbmod.SessionLocal() as db:
@@ -1804,7 +2526,8 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 failed = self.client.post(
                     f"/api/associates/{associate_id}/qr-credential",
                     data=json.dumps({"action": "replace", "reason": "Lost ID Card"}),
-                    content_type="application/json", **headers,
+                    content_type="application/json",
+                    **headers,
                 )
             self.assertEqual(failed.status_code, 409)
             with dbmod.SessionLocal() as db:

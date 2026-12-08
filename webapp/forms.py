@@ -1,4 +1,5 @@
 """Django HTML forms backed by the existing normalization/business validators."""
+
 from django import forms
 from backend.schemas import AssociateCreate, VisitorCreate
 
@@ -22,6 +23,7 @@ class AssociateRegistrationForm(forms.Form):
         except (TypeError, ValueError) as error:
             raise forms.ValidationError("Invalid registration details") from error
         return cleaned
+
 
 # Backward compatibility
 WorkerRegistrationForm = AssociateRegistrationForm
@@ -51,6 +53,7 @@ class VisitorRegistrationForm(forms.Form):
 
 class AssociateStatusForm(forms.Form):
     status = forms.ChoiceField(choices=(("Active", "Active"), ("Inactive", "Inactive")))
+
 
 # Backward compatibility
 WorkerStatusForm = AssociateStatusForm

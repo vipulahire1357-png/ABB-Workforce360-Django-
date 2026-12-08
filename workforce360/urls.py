@@ -9,7 +9,6 @@ urlpatterns = [
     path("api/auth/logout", views.logout_view),
     path("api/summary", views.summary),
     path("api/qr/decode", views.qr_decode),
-
     # Associate endpoints (primary)
     path("api/associates", views.associates),
     path("api/associates/search", views.associate_search),
@@ -18,7 +17,6 @@ urlpatterns = [
     path("api/associates/<str:associate_id>/photo", views.associate_photo),
     path("api/associates/<str:associate_id>/id-card", views.associate_card),
     path("api/associates/<str:associate_id>/qr-credential", views.associate_qr_credential),
-
     # Backward-compatible worker endpoints (aliases)
     path("api/workers", views.workers),
     path("api/workers/search", views.worker_search),
@@ -27,20 +25,17 @@ urlpatterns = [
     path("api/workers/<str:associate_id>/photo", views.worker_photo),
     path("api/workers/<str:associate_id>/id-card", views.worker_card),
     path("api/workers/<str:associate_id>/qr-credential", views.associate_qr_credential),
-
     # Gate endpoints
     path("api/gate/scan", views.gate_scan),
     path("api/gate/manual-exit", views.manual_exit),
     path("api/gate/inside", views.gate_inside),
     path("api/gate/transactions", views.gate_history),
     path("api/gate/report", views.gate_report),
-
     # Visitor endpoints
     path("api/visitors", views.visitors),
     path("api/visitors/<str:visitor_id>", views.visitor_detail),
     path("api/visitors/<str:visitor_id>/photo", views.visitor_photo),
     path("api/visitors/<str:visitor_id>/id-card", views.visitor_card),
-
     # Canteen endpoints
     path("api/canteen/scan", views.canteen_scan),
     path("api/canteen/transactions", views.canteen_history),

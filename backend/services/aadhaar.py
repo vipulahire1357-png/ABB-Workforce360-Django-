@@ -35,8 +35,9 @@ def _decrypt_candidate(ciphertext: str | None) -> str:
         raise AadhaarVerificationError from exc
 
 
-def has_duplicate_aadhaar(db: Session, model, value: str, *, exclude_id: int | None = None,
-                          active_only: bool = False) -> bool:
+def has_duplicate_aadhaar(
+    db: Session, model, value: str, *, exclude_id: int | None = None, active_only: bool = False
+) -> bool:
     """Compare the full normalized number against only matching last-four candidates."""
     normalized = normalize_aadhaar(value)
     stmt = select(model.id, model.aadhaar_encrypted).where(model.aadhaar_last4 == normalized[-4:])

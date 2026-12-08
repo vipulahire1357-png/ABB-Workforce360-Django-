@@ -25,10 +25,7 @@ def rotate_records(db: Session, *, batch_size: int = 500) -> tuple[int, int]:
         last_id = 0
         while True:
             rows = db.execute(
-                select(model.id, model.aadhaar_encrypted)
-                .where(model.id > last_id)
-                .order_by(model.id)
-                .limit(batch_size)
+                select(model.id, model.aadhaar_encrypted).where(model.id > last_id).order_by(model.id).limit(batch_size)
             ).all()
             if not rows:
                 break

@@ -14,9 +14,17 @@ from reportlab.lib.utils import ImageReader
 
 from backend.config import settings
 from backend.services.cards import (
-    W, H, NAVY, MUTED,
-    _font_names, _fit_lines, _draw_lines_centered,
-    _draw_header, _draw_card_base, _format_contact, _draw_qr_code,
+    W,
+    H,
+    NAVY,
+    MUTED,
+    _font_names,
+    _fit_lines,
+    _draw_lines_centered,
+    _draw_header,
+    _draw_card_base,
+    _format_contact,
+    _draw_qr_code,
     CardAssetError,
 )
 
@@ -32,8 +40,7 @@ def _visitor_photo_reader(visitor) -> ImageReader | None:
                 raise CardAssetError("The visitor photo is not a valid JPEG.")
             oriented = ImageOps.exif_transpose(source).convert("RGB")
             target_size = (round(24 * mm / 25.4 * 300), round(29 * mm / 25.4 * 300))
-            portrait = ImageOps.fit(oriented, target_size,
-                                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.43))
+            portrait = ImageOps.fit(oriented, target_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.43))
             buffer = BytesIO()
             portrait.save(buffer, format="JPEG", quality=94, subsampling=0, optimize=False)
             buffer.seek(0)
@@ -52,8 +59,7 @@ def _draw_visitor_front(c: canvas.Canvas, visitor, regular: str, bold: str) -> N
     photo_x, photo_y, photo_w, photo_h = 15 * mm, 35.5 * mm, 24 * mm, 27 * mm
     reader = _visitor_photo_reader(visitor)
     if reader:
-        c.drawImage(reader, photo_x, photo_y, width=photo_w, height=photo_h,
-                    preserveAspectRatio=False, mask="auto")
+        c.drawImage(reader, photo_x, photo_y, width=photo_w, height=photo_h, preserveAspectRatio=False, mask="auto")
         c.setStrokeColor(HexColor("#000000"))
         c.setLineWidth(0.55)
         c.rect(photo_x, photo_y, photo_w, photo_h, fill=0, stroke=1)
@@ -110,6 +116,7 @@ def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> No
         value_text = str(value)
         if pdfmetrics.stringWidth(value_text, regular, fitted_size) > available:
             from backend.services.cards import _wrap
+
             wrapped = _wrap(value_text, regular, fitted_size, available)
             value_text = wrapped[0]
         c.setFillColor(NAVY)
@@ -118,6 +125,7 @@ def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> No
         c.setStrokeColor(HexColor("#d9dfe5"))
         c.setLineWidth(0.35)
         c.line(label_x, baseline - 6 * mm, value_right, baseline - 6 * mm)
+
 
 def visitor_card_pdf(visitor) -> bytes:
     """Build a two-page CR80 visitor ID-card PDF matching the associate card format."""

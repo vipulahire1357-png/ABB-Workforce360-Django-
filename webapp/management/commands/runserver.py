@@ -1,6 +1,8 @@
 """Run Django locally after validating secrets and applying Alembic migrations."""
+
 from django.core.management.base import CommandError
 from django.contrib.staticfiles.management.commands.runserver import Command as StaticRunserver
+
 
 def local_addrport(requested):
     """Allow an optional port while pinning the development server to loopback."""
@@ -20,10 +22,12 @@ def local_addrport(requested):
         raise CommandError("Port must be a number between 1 and 65535")
     return f"127.0.0.1:{number}"
 
+
 class Command(StaticRunserver):
     def inner_run(self, *args, **options):
         from backend.config import settings as app_settings
         from backend.db import init_db
+
         try:
             if app_settings.is_production:
                 raise CommandError("Django runserver is disabled in production; use `python -m backend.server`.")
@@ -32,6 +36,8 @@ class Command(StaticRunserver):
         except Exception:
             if app_settings.is_production:
                 raise
-            raise CommandError("Workforce360 startup validation failed; check configuration and migration status") from None
+            raise CommandError(
+                "Workforce360 startup validation failed; check configuration and migration status"
+            ) from None
         options["addrport"] = local_addrport(options.get("addrport"))
         return super().inner_run(*args, **options)

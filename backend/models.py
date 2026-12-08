@@ -3,10 +3,14 @@ from sqlalchemy import String, Integer, Date, DateTime, ForeignKey, CheckConstra
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.db import Base
 
-def utcnow(): return datetime.now(timezone.utc)
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
 
 class Associate(Base):
     """An associate (formerly 'worker') registered in the Workforce360 system."""
+
     __tablename__ = "workers"  # Keep physical table name for backward compatibility with existing data
     __table_args__ = (
         CheckConstraint("status IN ('Active','Inactive')", name="ck_worker_status"),
@@ -31,7 +35,9 @@ class Associate(Base):
     photo_path: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="Active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
     qr_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     qr_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     qr_token_encrypted: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -68,6 +74,7 @@ class AssociateQrCredentialEvent(Base):
     replacement_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
     replacement_status: Mapped[str] = mapped_column(String(10), nullable=False, default="SUCCESS")
 
+
 class Admin(Base):
     __tablename__ = "admins"
     __table_args__ = (CheckConstraint("role IN ('ADMIN', 'GATE', 'CANTEEN')", name="ck_admin_role"),)
@@ -79,6 +86,7 @@ class Admin(Base):
 
 class LoginAttempt(Base):
     """Hashed login buckets for short-lived abuse throttling; no username/IP is stored."""
+
     __tablename__ = "auth_login_attempts"
     __table_args__ = (
         Index("ix_auth_login_attempts_blocked_until", "blocked_until"),
@@ -137,7 +145,9 @@ class GateTransaction(Base):
     event_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     scan_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     person_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
-    person_type: Mapped[str] = mapped_column(String(10), nullable=False)  # ASSOCIATE, VISITOR (WORKER kept in historical records)
+    person_type: Mapped[str] = mapped_column(
+        String(10), nullable=False
+    )  # ASSOCIATE, VISITOR (WORKER kept in historical records)
     event_type: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ENTRY, EXIT
     qr_code_scanned: Mapped[str] = mapped_column("barcode_scanned", String(120), nullable=False)
     validation_result: Mapped[str] = mapped_column(String(10), nullable=False)  # ACCEPTED, REJECTED

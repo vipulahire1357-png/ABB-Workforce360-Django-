@@ -3,6 +3,7 @@
 The existing SQLAlchemy schema is intentionally retained in place so this web
 layer can use the current local database and records without a lossy conversion.
 """
+
 import json
 import logging
 import re
@@ -21,10 +22,23 @@ from sqlalchemy import and_, case, func, or_, select, union
 
 from backend import db as legacy_db
 from backend.config import settings as app_settings
-from backend.models import Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, AssociateQrCredentialEvent
+from backend.models import (
+    Admin,
+    Associate,
+    Visitor,
+    GateTransaction,
+    CanteenTransaction,
+    Sequence,
+    AssociateQrCredentialEvent,
+)
 from webapp.forms import AssociateRegistrationForm, VisitorRegistrationForm, AssociateStatusForm
-from backend.services.identity import (new_associate_id, encrypt_aadhaar, issue_associate_qr_token,
-                                       decrypt_aadhaar, decrypt_associate_qr_token)
+from backend.services.identity import (
+    new_associate_id,
+    encrypt_aadhaar,
+    issue_associate_qr_token,
+    decrypt_aadhaar,
+    decrypt_associate_qr_token,
+)
 from backend.services.aadhaar import has_duplicate_aadhaar, AadhaarVerificationError
 from backend.services.photos import MAX_BYTES, validate_photo
 from backend.services import gate as gate_service, canteen as canteen_service
@@ -61,6 +75,7 @@ def signed_in(view):
             return api_error("Authentication required", 401)
         request.operator = user
         return view(request, *args, **kwargs)
+
     return wrapped
 
 
@@ -70,11 +85,16 @@ def roles(*allowed):
         @signed_in
         def wrapped(request, *args, **kwargs):
             if request.operator.get("role") not in allowed:
-                logger.warning("Authorization denied for role=%s operation=%s",
-                               request.operator.get("role", "unknown"), view.__name__)
+                logger.warning(
+                    "Authorization denied for role=%s operation=%s",
+                    request.operator.get("role", "unknown"),
+                    view.__name__,
+                )
                 return api_error("Access denied for this role", 403)
             return view(request, *args, **kwargs)
+
         return wrapped
+
     return decorate
 
 
@@ -147,6 +167,25 @@ def _filter_transaction_dates(stmt, date_column, bounds):
     return stmt.where(date_column >= start, date_column <= end)
 
 
+def _filter_gate_transaction_dates(stmt, params, bounds, *, legacy_date_param, default_today=False):
+    """Filter modern gate date modes by local scan date; retain legacy event-date queries."""
+    if bounds is None:
+        return stmt
+    mode = (params.get("date_mode") or "").strip().lower()
+    has_legacy_date = bool(legacy_date_param and params.get(legacy_date_param))
+    calendar_scan_date = (
+        params.get("today_only") == "1"
+        or bool(mode)
+        or (not has_legacy_date and (default_today or params.get("default_today") == "1"))
+    )
+    if not calendar_scan_date:
+        return _filter_transaction_dates(stmt, GateTransaction.event_date, bounds)
+    start, end = bounds
+    local_start = datetime.combine(start, time.min, tzinfo=site_tz())
+    local_end = datetime.combine(end + timedelta(days=1), time.min, tzinfo=site_tz())
+    return stmt.where(GateTransaction.scan_timestamp >= local_start, GateTransaction.scan_timestamp < local_end)
+
+
 def _current_associate_ids_for(db, person_ids):
     """Map retired transaction IDs to the current ID for their same associate row."""
     if not person_ids:
@@ -163,17 +202,21 @@ def _associate_identity_ids_for_public_id(db, public_id):
     """Resolve a current or retired WFQ ID to IDs used by transaction history."""
     associate = db.scalar(select(Associate).where(Associate.associate_id == public_id))
     if associate is None:
-        associate_pk = db.scalar(select(AssociateQrCredentialEvent.associate_id).where(
-            AssociateQrCredentialEvent.previous_associate_id == public_id
-        ).limit(1))
+        associate_pk = db.scalar(
+            select(AssociateQrCredentialEvent.associate_id)
+            .where(AssociateQrCredentialEvent.previous_associate_id == public_id)
+            .limit(1)
+        )
         if associate_pk is not None:
             associate = db.get(Associate, associate_pk)
     if associate is None:
         return None
-    retired_ids = db.scalars(select(AssociateQrCredentialEvent.previous_associate_id).where(
-        AssociateQrCredentialEvent.associate_id == associate.id,
-        AssociateQrCredentialEvent.previous_associate_id.is_not(None),
-    )).all()
+    retired_ids = db.scalars(
+        select(AssociateQrCredentialEvent.previous_associate_id).where(
+            AssociateQrCredentialEvent.associate_id == associate.id,
+            AssociateQrCredentialEvent.previous_associate_id.is_not(None),
+        )
+    ).all()
     return {associate.associate_id, *retired_ids}
 
 
@@ -183,9 +226,11 @@ def _new_available_associate_id(db, associate_no, aadhaar, *, generation=None):
         generation_salt = None if generation is None and attempt == 0 else (generation or 0) + attempt
         candidate = new_associate_id(associate_no, aadhaar, generation=generation_salt)
         in_use = db.scalar(select(Associate.id).where(Associate.associate_id == candidate))
-        retired = db.scalar(select(AssociateQrCredentialEvent.id).where(
-            AssociateQrCredentialEvent.previous_associate_id == candidate,
-        ))
+        retired = db.scalar(
+            select(AssociateQrCredentialEvent.id).where(
+                AssociateQrCredentialEvent.previous_associate_id == candidate,
+            )
+        )
         if not in_use and not retired:
             return candidate
     raise RuntimeError("Could not generate an unused Associate ID")
@@ -194,8 +239,10 @@ def _new_available_associate_id(db, associate_no, aadhaar, *, generation=None):
 def login_failure_response(username, remote_addr, *, event="Authentication failed"):
     retry_after = record_failure(username, remote_addr)
     logger.warning(event)
-    response = api_error("Too many failed login attempts. Try again later." if retry_after else "Invalid username or password",
-                         429 if retry_after else 401)
+    response = api_error(
+        "Too many failed login attempts. Try again later." if retry_after else "Invalid username or password",
+        429 if retry_after else 401,
+    )
     if retry_after:
         response["Retry-After"] = str(retry_after)
     return response
@@ -203,40 +250,62 @@ def login_failure_response(username, remote_addr, *, event="Authentication faile
 
 def serialize_associate(associate, *, include_sensitive=True):
     data = {
-        "associate_id": associate.associate_id, "associate_no": associate.associate_no,
-        "name": associate.name, "status": associate.status,
+        "associate_id": associate.associate_id,
+        "associate_no": associate.associate_no,
+        "name": associate.name,
+        "status": associate.status,
         # Backward-compatible aliases
-        "worker_id": associate.associate_id, "worker_no": associate.associate_no,
+        "worker_id": associate.associate_id,
+        "worker_no": associate.associate_no,
     }
     if include_sensitive:
-        data.update({
-            "contractor_name": associate.contractor_name,
-            "joining_date": associate.joining_date.isoformat(), "contact_no": associate.contact_no,
-            "emergency_contact": associate.emergency_contact,
-            "aadhaar_masked": f"XXXX XXXX {associate.aadhaar_last4}",
-            "photo_url": f"/api/associates/{associate.associate_id}/photo",
-        })
+        data.update(
+            {
+                "contractor_name": associate.contractor_name,
+                "joining_date": associate.joining_date.isoformat(),
+                "contact_no": associate.contact_no,
+                "emergency_contact": associate.emergency_contact,
+                "aadhaar_masked": f"XXXX XXXX {associate.aadhaar_last4}",
+                "photo_url": f"/api/associates/{associate.associate_id}/photo",
+            }
+        )
     return data
 
 
 def serialize_gate(row, name=None, photo_url=None):
-    return {"id": row.id, "event_date": row.event_date.isoformat(),
-            "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
-            "person_id": row.person_id, "person_type": row.person_type,
-            "event_type": row.event_type, "qr_code_scanned": row.qr_code_scanned,
-            "validation_result": row.validation_result, "rejection_reason": row.rejection_reason,
-            "operator_id": row.operator_id, "name": name, "photo_url": photo_url,
-            "remark": row.remark}
+    return {
+        "id": row.id,
+        "event_date": row.event_date.isoformat(),
+        "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
+        "person_id": row.person_id,
+        "person_type": row.person_type,
+        "event_type": row.event_type,
+        "qr_code_scanned": row.qr_code_scanned,
+        "validation_result": row.validation_result,
+        "rejection_reason": row.rejection_reason,
+        "operator_id": row.operator_id,
+        "name": name,
+        "photo_url": photo_url,
+        "remark": row.remark,
+    }
 
 
 def serialize_canteen(row, name=None, photo_url=None):
-    return {"id": row.id, "person_id": row.person_id,
-            "person_type": row.person_type, "business_date": row.business_date.isoformat(),
-            "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
-            "gate_entry_id": row.gate_entry_id, "operator_id": row.operator_id,
-            "scan_result": row.scan_result, "rejection_reason": row.rejection_reason,
-            "meal_type": row.meal_type, "person_name": row.person_name,
-            "name": name, "photo_url": photo_url}
+    return {
+        "id": row.id,
+        "person_id": row.person_id,
+        "person_type": row.person_type,
+        "business_date": row.business_date.isoformat(),
+        "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
+        "gate_entry_id": row.gate_entry_id,
+        "operator_id": row.operator_id,
+        "scan_result": row.scan_result,
+        "rejection_reason": row.rejection_reason,
+        "meal_type": row.meal_type,
+        "person_name": row.person_name,
+        "name": name,
+        "photo_url": photo_url,
+    }
 
 
 def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
@@ -270,41 +339,54 @@ def _resolve_person_details(db, rows_with_person_id, id_attr="person_id"):
 
 def _latest_accepted_gate_events():
     """Return one SQL-ranked event per person, using gate-history status rules."""
-    retired_associates = select(
-        AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
-        AssociateQrCredentialEvent.associate_id.label("associate_pk"),
-    ).where(AssociateQrCredentialEvent.previous_associate_id.is_not(None)).subquery()
+    retired_associates = (
+        select(
+            AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
+            AssociateQrCredentialEvent.associate_id.label("associate_pk"),
+        )
+        .where(AssociateQrCredentialEvent.previous_associate_id.is_not(None))
+        .subquery()
+    )
     current_associate_pk = func.coalesce(Associate.id, retired_associates.c.associate_pk)
     unmatched_person_id = case(
         (current_associate_pk.is_(None), GateTransaction.person_id),
         else_=None,
     )
-    return select(
-        GateTransaction.id.label("transaction_id"),
-        GateTransaction.person_type.label("person_type"),
-        GateTransaction.person_id.label("person_id"),
-        GateTransaction.event_type.label("event_type"),
-        func.row_number().over(
-            partition_by=(GateTransaction.person_type, current_associate_pk, unmatched_person_id),
-            order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
-        ).label("position"),
-    ).select_from(GateTransaction).outerjoin(
-        Associate,
-        and_(
-            GateTransaction.person_type == "ASSOCIATE",
-            GateTransaction.person_id == Associate.associate_id,
-        ),
-    ).outerjoin(
-        retired_associates,
-        and_(
-            GateTransaction.person_type == "ASSOCIATE",
-            GateTransaction.person_id == retired_associates.c.retired_id,
-        ),
-    ).where(
-        GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
-        GateTransaction.validation_result == "ACCEPTED",
-        GateTransaction.event_type.in_(("ENTRY", "EXIT")),
-    ).subquery()
+    return (
+        select(
+            GateTransaction.id.label("transaction_id"),
+            GateTransaction.person_type.label("person_type"),
+            GateTransaction.person_id.label("person_id"),
+            GateTransaction.event_type.label("event_type"),
+            func.row_number()
+            .over(
+                partition_by=(GateTransaction.person_type, current_associate_pk, unmatched_person_id),
+                order_by=(GateTransaction.scan_timestamp.desc(), GateTransaction.id.desc()),
+            )
+            .label("position"),
+        )
+        .select_from(GateTransaction)
+        .outerjoin(
+            Associate,
+            and_(
+                GateTransaction.person_type == "ASSOCIATE",
+                GateTransaction.person_id == Associate.associate_id,
+            ),
+        )
+        .outerjoin(
+            retired_associates,
+            and_(
+                GateTransaction.person_type == "ASSOCIATE",
+                GateTransaction.person_id == retired_associates.c.retired_id,
+            ),
+        )
+        .where(
+            GateTransaction.person_type.in_(("ASSOCIATE", "VISITOR")),
+            GateTransaction.validation_result == "ACCEPTED",
+            GateTransaction.event_type.in_(("ENTRY", "EXIT")),
+        )
+        .subquery()
+    )
 
 
 def valid_photo(upload, required=False):
@@ -378,13 +460,19 @@ def login_view(request):
         except (VerifyMismatchError, InvalidHashError):
             return login_failure_response(username, remote_addr)
         except VerificationError:
-            return login_failure_response(username, remote_addr, event="Login failed because a stored password hash is invalid")
+            return login_failure_response(
+                username, remote_addr, event="Login failed because a stored password hash is invalid"
+            )
         if hasher.check_needs_rehash(admin.password_hash):
             admin.password_hash = hasher.hash(password)
             db.commit()
         clear_user_failures(username)
         request.session.flush()
-        request.session["operator"] = {"id": admin.id, "username": admin.username, "role": getattr(admin, "role", "ADMIN")}
+        request.session["operator"] = {
+            "id": admin.id,
+            "username": admin.username,
+            "role": getattr(admin, "role", "ADMIN"),
+        }
         logger.info("Authentication succeeded role=%s", request.session["operator"]["role"])
         token = get_token(request)
         return JsonResponse({**request.session["operator"], "csrf_token": token})
@@ -429,12 +517,15 @@ def summary(request):
         ).all()
         current_presence = {row.person_type: row.people_count for row in presence_counts}
 
-        successful_meals = db.scalar(
-            select(func.count(CanteenTransaction.id)).where(
-                CanteenTransaction.business_date == today,
-                CanteenTransaction.scan_result == "ACCEPTED",
+        successful_meals = (
+            db.scalar(
+                select(func.count(CanteenTransaction.id)).where(
+                    CanteenTransaction.business_date == today,
+                    CanteenTransaction.scan_result == "ACCEPTED",
+                )
             )
-        ) or 0
+            or 0
+        )
         visitor_activity_ids = union(
             select(Visitor.visitor_id.label("person_id")).where(
                 Visitor.registration_timestamp >= local_start,
@@ -447,24 +538,22 @@ def summary(request):
                 GateTransaction.validation_result == "ACCEPTED",
             ),
         ).subquery()
-        visitors_today = db.scalar(
-            select(func.count()).select_from(visitor_activity_ids)
-        ) or 0
-        refresh_after_ms = max(
-            1000, int((local_end.timestamp() - now.timestamp()) * 1000) + 250
+        visitors_today = db.scalar(select(func.count()).select_from(visitor_activity_ids)) or 0
+        refresh_after_ms = max(1000, int((local_end.timestamp() - now.timestamp()) * 1000) + 250)
+        return JsonResponse(
+            {
+                "total": total,
+                "active": active,
+                "inactive": total - active,
+                "date": today.isoformat(),
+                "date_label": today.strftime("%A, %d %B %Y"),
+                "refresh_after_ms": refresh_after_ms,
+                "associates_on_site": current_presence.get("ASSOCIATE", 0),
+                "visitors_on_site": current_presence.get("VISITOR", 0),
+                "canteen_transactions": successful_meals,
+                "visitors_today": visitors_today,
+            }
         )
-        return JsonResponse({
-            "total": total,
-            "active": active,
-            "inactive": total - active,
-            "date": today.isoformat(),
-            "date_label": today.strftime("%A, %d %B %Y"),
-            "refresh_after_ms": refresh_after_ms,
-            "associates_on_site": current_presence.get("ASSOCIATE", 0),
-            "visitors_on_site": current_presence.get("VISITOR", 0),
-            "canteen_transactions": successful_meals,
-            "visitors_today": visitors_today,
-        })
     finally:
         db.close()
 
@@ -499,32 +588,50 @@ def associates(request):
                     return api_error("Aadhaar number already registered.", 409)
 
                 # Duplicate contact check
-                existing_contact = db.scalar(
-                    select(Associate).where(Associate.contact_no == values.contact_no)
-                )
+                existing_contact = db.scalar(select(Associate).where(Associate.contact_no == values.contact_no))
                 if existing_contact:
                     return api_error("Contact number already registered.", 409)
 
                 db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="associate_no", value=0))
-                number = db.execute(update(Sequence).where(Sequence.name == "associate_no").values(value=Sequence.value + 1).returning(Sequence.value)).scalar_one()
+                number = db.execute(
+                    update(Sequence)
+                    .where(Sequence.name == "associate_no")
+                    .values(value=Sequence.value + 1)
+                    .returning(Sequence.value)
+                ).scalar_one()
                 associate_no = f"WF-A-{number}"
-                associate_id = _new_available_associate_id(
-                    db, associate_no, normalized_aadhaar
-                )
+                associate_id = _new_available_associate_id(db, associate_no, normalized_aadhaar)
                 _qr_token, qr_token_hash, qr_token_encrypted = issue_associate_qr_token()
                 app_settings.upload_dir.mkdir(parents=True, exist_ok=True)
                 saved = app_settings.upload_dir / f"{associate_id}.jpg"
                 saved.write_bytes(photo)
-                associate = Associate(associate_no=associate_no, associate_id=associate_id, name=values.name,
-                    contractor_name=values.contractor_name, joining_date=values.joining_date,
-                    contact_no=values.contact_no, emergency_contact=values.emergency_contact,
-                    aadhaar_encrypted=encrypt_aadhaar(normalized_aadhaar), aadhaar_last4=normalized_aadhaar[-4:],
-                    photo_path=saved.name, status="Active", qr_token_hash=qr_token_hash,
-                    qr_token_encrypted=qr_token_encrypted, qr_credential_version=1,
-                    qr_credential_status="ACTIVE")
-                db.add(associate); db.flush()
-                db.add(AssociateQrCredentialEvent(associate_id=associate.id, operator_id=request.operator["id"],
-                                                   action="GENERATED", credential_version=1))
+                associate = Associate(
+                    associate_no=associate_no,
+                    associate_id=associate_id,
+                    name=values.name,
+                    contractor_name=values.contractor_name,
+                    joining_date=values.joining_date,
+                    contact_no=values.contact_no,
+                    emergency_contact=values.emergency_contact,
+                    aadhaar_encrypted=encrypt_aadhaar(normalized_aadhaar),
+                    aadhaar_last4=normalized_aadhaar[-4:],
+                    photo_path=saved.name,
+                    status="Active",
+                    qr_token_hash=qr_token_hash,
+                    qr_token_encrypted=qr_token_encrypted,
+                    qr_credential_version=1,
+                    qr_credential_status="ACTIVE",
+                )
+                db.add(associate)
+                db.flush()
+                db.add(
+                    AssociateQrCredentialEvent(
+                        associate_id=associate.id,
+                        operator_id=request.operator["id"],
+                        action="GENERATED",
+                        credential_version=1,
+                    )
+                )
                 db.commit()
                 return JsonResponse(serialize_associate(associate), status=201)
             except AadhaarVerificationError:
@@ -538,15 +645,25 @@ def associates(request):
                     saved.unlink(missing_ok=True)
                 logger.error("Associate registration failed (%s)", type(exc).__name__)
                 # Re-raise known validation errors
-                if hasattr(exc, 'args') and exc.args and isinstance(exc.args[0], str) and ("already registered" in exc.args[0].lower()):
+                if (
+                    hasattr(exc, "args")
+                    and exc.args
+                    and isinstance(exc.args[0], str)
+                    and ("already registered" in exc.args[0].lower())
+                ):
                     return api_error(exc.args[0], 409)
                 return api_error("Registration could not be completed", 409)
         page = max(1, int(request.GET.get("page", 1)))
         page_size = min(100, max(1, int(request.GET.get("page_size", 25))))
         sort = request.GET.get("sort", "joining_date")
         direction = request.GET.get("direction", "desc")
-        fields = {"associate_no": Associate.associate_no, "worker_no": Associate.associate_no,
-                   "name": Associate.name, "joining_date": Associate.joining_date, "status": Associate.status}
+        fields = {
+            "associate_no": Associate.associate_no,
+            "worker_no": Associate.associate_no,
+            "name": Associate.name,
+            "joining_date": Associate.joining_date,
+            "status": Associate.status,
+        }
         field = fields.get(sort, Associate.associate_no)
         stmt = select(Associate)
         contact_no = re.sub(r"[\s()+-]", "", request.GET.get("contact_no", ""))[:15]
@@ -557,10 +674,23 @@ def associates(request):
             stmt = stmt.where(Associate.name.ilike(f"%{name}%"))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         order = field.desc().nulls_last() if direction.lower() == "desc" else field.asc().nulls_last()
-        rows = db.scalars(stmt.order_by(order, Associate.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
-        counts = {status: db.scalar(select(func.count()).select_from(Associate).where(Associate.status == status)) or 0 for status in ("Active", "Inactive")}
-        return JsonResponse({"items": [serialize_associate(a) for a in rows], "page": page, "page_size": page_size,
-            "total": total, "active": counts["Active"], "inactive": counts["Inactive"]})
+        rows = db.scalars(
+            stmt.order_by(order, Associate.id.desc()).offset((page - 1) * page_size).limit(page_size)
+        ).all()
+        counts = {
+            status: db.scalar(select(func.count()).select_from(Associate).where(Associate.status == status)) or 0
+            for status in ("Active", "Inactive")
+        }
+        return JsonResponse(
+            {
+                "items": [serialize_associate(a) for a in rows],
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "active": counts["Active"],
+                "inactive": counts["Inactive"],
+            }
+        )
     except ValueError:
         return api_error("Invalid pagination", 422)
     finally:
@@ -584,13 +714,27 @@ def associate_search(request):
                 Associate.associate_id.ilike(f"%{query}%"),
                 Associate.associate_no.ilike(f"%{query}%"),
             )
-            rows = db.scalars(select(Associate).where(
-                or_(search_filter, Associate.associate_id.in_(matched_ids))
-            ).order_by(Associate.joining_date.desc().nulls_last(), Associate.id.desc()).limit(20)).all()
+            rows = db.scalars(
+                select(Associate)
+                .where(or_(search_filter, Associate.associate_id.in_(matched_ids)))
+                .order_by(Associate.joining_date.desc().nulls_last(), Associate.id.desc())
+                .limit(20)
+            ).all()
         else:
             rows = []
-        return JsonResponse([{"associate_id": a.associate_id, "name": a.name, "associate_no": a.associate_no,
-                              "worker_id": a.associate_id, "worker_no": a.associate_no} for a in rows], safe=False)
+        return JsonResponse(
+            [
+                {
+                    "associate_id": a.associate_id,
+                    "name": a.name,
+                    "associate_no": a.associate_no,
+                    "worker_id": a.associate_id,
+                    "worker_no": a.associate_no,
+                }
+                for a in rows
+            ],
+            safe=False,
+        )
     finally:
         db.close()
 
@@ -633,7 +777,8 @@ def associate_status(request, associate_id):
         associate = find_associate(db, associate_id)
         if not associate:
             return api_error("Associate not found", 404)
-        associate.status = status; db.commit()
+        associate.status = status
+        db.commit()
         return JsonResponse(serialize_associate(associate))
     finally:
         db.close()
@@ -680,7 +825,9 @@ def associate_card(request, associate_id):
         if associate.qr_credential_status == "ACTIVE":
             qr_value = decrypt_associate_qr_token(associate.qr_token_encrypted)
             if not qr_value:
-                return api_error("QR credential cannot be decrypted. Replace the Associate ID and QR before printing a card.", 503)
+                return api_error(
+                    "QR credential cannot be decrypted. Replace the Associate ID and QR before printing a card.", 503
+                )
         elif associate.qr_credential_status == "LEGACY":
             qr_value = associate.associate_id
         else:
@@ -727,9 +874,7 @@ def associate_qr_credential(request, associate_id):
             previous_qr_hash = associate.qr_token_hash
             version = (associate.qr_credential_version or 0) + 1
             aadhaar = decrypt_aadhaar(associate.aadhaar_encrypted)
-            replacement_id = _new_available_associate_id(
-                db, associate.associate_no, aadhaar, generation=version
-            )
+            replacement_id = _new_available_associate_id(db, associate.associate_no, aadhaar, generation=version)
 
             _token, token_hash, encrypted = issue_associate_qr_token(version)
             associate.associate_id = replacement_id
@@ -752,8 +897,10 @@ def associate_qr_credential(request, associate_id):
             associate.qr_credential_status = "REVOKED"
             event_action = "REVOKED"
         audit_event = AssociateQrCredentialEvent(
-            associate_id=associate.id, operator_id=request.operator["id"],
-            action=event_action, credential_version=associate.qr_credential_version,
+            associate_id=associate.id,
+            operator_id=request.operator["id"],
+            action=event_action,
+            credential_version=associate.qr_credential_version,
         )
         if action == "replace":
             audit_event.previous_associate_id = previous_id
@@ -764,16 +911,25 @@ def associate_qr_credential(request, associate_id):
         db.add(audit_event)
         db.commit()
         if action == "replace":
-            return JsonResponse({**serialize_associate(associate),
-                "previous_associate_id": previous_id,
+            return JsonResponse(
+                {
+                    **serialize_associate(associate),
+                    "previous_associate_id": previous_id,
+                    "credential_status": associate.qr_credential_status,
+                    "credential_version": associate.qr_credential_version,
+                    "message": "Associate ID and QR replaced. Download the new ID card.",
+                }
+            )
+        return JsonResponse(
+            {
+                "associate_id": associate.associate_id,
                 "credential_status": associate.qr_credential_status,
                 "credential_version": associate.qr_credential_version,
-                "message": "Associate ID and QR replaced. Download the new ID card.",
-            })
-        return JsonResponse({"associate_id": associate.associate_id,
-                             "credential_status": associate.qr_credential_status,
-                             "credential_version": associate.qr_credential_version,
-                             "message": "Credential regenerated. Download a new ID card." if action == "regenerate" else "Credential revoked."})
+                "message": "Credential regenerated. Download a new ID card."
+                if action == "regenerate"
+                else "Credential revoked.",
+            }
+        )
     except Exception as exc:
         db.rollback()
         logger.error("Associate QR credential update failed (%s)", type(exc).__name__)
@@ -798,9 +954,17 @@ def gate_scan(request):
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
         result = gate_service.process_scan(db, qr_code, request.operator["id"])
         db.commit()
-        return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
-            "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
-            "transaction_id": result.transaction_id})
+        return JsonResponse(
+            {
+                "accepted": result.accepted,
+                "event_type": result.event_type,
+                "reason": result.reason,
+                "person": result.person,
+                "entry_time": result.entry_time,
+                "remaining_seconds": result.remaining_seconds,
+                "transaction_id": result.transaction_id,
+            }
+        )
     except Exception as exc:
         db.rollback()
         logger.error("Gate scan failed (%s)", type(exc).__name__)
@@ -833,8 +997,10 @@ def manual_exit(request):
             cutoff = result.available_from or hour_label(
                 gate_service.manual_exit_cutoff_hour(result.person["person_type"])
             )
-            message = (f"Manual exit is available from {cutoff} site time until "
-                       f"{hour_label(app_settings.system_exit_hour)} System Exit.")
+            message = (
+                f"Manual exit is available from {cutoff} site time until "
+                f"{hour_label(app_settings.system_exit_hour)} System Exit."
+            )
         else:
             message = {
                 "INVALID_ID": "No current associate or visitor matches that identifier.",
@@ -846,11 +1012,19 @@ def manual_exit(request):
                 "NO_ENTRY_TODAY": "No open gate entry was found for this person in the current business day.",
                 "ALREADY_EXITED": "An accepted exit is already recorded for this person in the current business day.",
             }.get(result.reason, "Manual exit was not permitted.")
-        return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
-            "message": message, "available_from": result.available_from,
-            "person": result.person, "entry_time": result.entry_time,
-            "remaining_seconds": result.remaining_seconds,
-            "transaction_id": result.transaction_id})
+        return JsonResponse(
+            {
+                "accepted": result.accepted,
+                "event_type": result.event_type,
+                "reason": result.reason,
+                "message": message,
+                "available_from": result.available_from,
+                "person": result.person,
+                "entry_time": result.entry_time,
+                "remaining_seconds": result.remaining_seconds,
+                "transaction_id": result.transaction_id,
+            }
+        )
     except Exception as exc:
         db.rollback()
         logger.error("Manual gate exit failed (%s)", type(exc).__name__)
@@ -875,13 +1049,16 @@ def gate_inside(request):
             .order_by(GateTransaction.scan_timestamp.asc(), GateTransaction.id.asc())
         ).all()
         details = _resolve_person_details(db, rows)
-        current_ids = _current_associate_ids_for(
-            db, {row.person_id for row in rows if row.person_type == "ASSOCIATE"}
-        )
-        associate_ids = {current_ids.get(row.person_id, row.person_id)
-                         for row in rows if row.person_type == "ASSOCIATE"}
+        current_ids = _current_associate_ids_for(db, {row.person_id for row in rows if row.person_type == "ASSOCIATE"})
+        associate_ids = {
+            current_ids.get(row.person_id, row.person_id) for row in rows if row.person_type == "ASSOCIATE"
+        }
         visitor_ids = {row.person_id for row in rows if row.person_type == "VISITOR"}
-        associates = db.scalars(select(Associate).where(Associate.associate_id.in_(associate_ids))).all() if associate_ids else []
+        associates = (
+            db.scalars(select(Associate).where(Associate.associate_id.in_(associate_ids))).all()
+            if associate_ids
+            else []
+        )
         visitors = db.scalars(select(Visitor).where(Visitor.visitor_id.in_(visitor_ids))).all() if visitor_ids else []
         associates_by_id = {person.associate_id: person for person in associates}
         visitors_by_id = {person.visitor_id: person for person in visitors}
@@ -905,23 +1082,34 @@ def gate_inside(request):
             allowed, available_from = gate_service.manual_exit_policy(row.person_type, now)
             pending_system_exit = row.event_date < current_business_date
             name, photo_url = details.get(row.person_id, (None, None))
-            items.append({
-                "person_type": row.person_type, "person_id": person_id, "number": number,
-                "name": name, "photo_url": photo_url, "status": status,
-                "entry_transaction_id": row.id,
-                "entry_time": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
-                "event_date": row.event_date.isoformat(), "pending_system_exit": pending_system_exit,
-                "manual_exit_available": bool(allowed and status == "Active" and not pending_system_exit),
-                "manual_exit_available_from": available_from,
-            })
-        return JsonResponse({
-            "items": items, "total": len(items), "business_date": current_business_date.isoformat(),
-            "policy": {
-                "associate_from": hour_label(app_settings.manual_exit_associate_hour),
-                "visitor_from": hour_label(app_settings.manual_exit_visitor_hour),
-                "system_exit_at": hour_label(app_settings.system_exit_hour),
-            },
-        })
+            items.append(
+                {
+                    "person_type": row.person_type,
+                    "person_id": person_id,
+                    "number": number,
+                    "name": name,
+                    "photo_url": photo_url,
+                    "status": status,
+                    "entry_transaction_id": row.id,
+                    "entry_time": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
+                    "event_date": row.event_date.isoformat(),
+                    "pending_system_exit": pending_system_exit,
+                    "manual_exit_available": bool(allowed and status == "Active" and not pending_system_exit),
+                    "manual_exit_available_from": available_from,
+                }
+            )
+        return JsonResponse(
+            {
+                "items": items,
+                "total": len(items),
+                "business_date": current_business_date.isoformat(),
+                "policy": {
+                    "associate_from": hour_label(app_settings.manual_exit_associate_hour),
+                    "visitor_from": hour_label(app_settings.manual_exit_visitor_hour),
+                    "system_exit_at": hour_label(app_settings.system_exit_hour),
+                },
+            }
+        )
     finally:
         db.close()
 
@@ -931,11 +1119,12 @@ def gate_inside(request):
 def gate_history(request):
     db = database()
     try:
-        page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        date_bounds = _transaction_date_bounds(
-            request.GET, legacy_date_param="event_date", today=business_today()
+        page = max(1, int(request.GET.get("page", 1)))
+        size = min(100, max(1, int(request.GET.get("page_size", 25))))
+        date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="event_date", today=today_local())
+        stmt = _filter_gate_transaction_dates(
+            select(GateTransaction), request.GET, date_bounds, legacy_date_param="event_date"
         )
-        stmt = _filter_transaction_dates(select(GateTransaction), GateTransaction.event_date, date_bounds)
         if request.GET.get("person_type"):
             pt = request.GET["person_type"].upper()
             # Accept both legacy WORKER and new ASSOCIATE
@@ -952,7 +1141,11 @@ def gate_history(request):
             stmt = stmt.where(GateTransaction.validation_result == request.GET["result"].upper())
         presence = request.GET.get("presence", "").upper()
         if presence:
-            presence_types = {"ASSOCIATES_INSIDE": "ASSOCIATE", "WORKERS_INSIDE": "ASSOCIATE", "VISITORS_INSIDE": "VISITOR"}
+            presence_types = {
+                "ASSOCIATES_INSIDE": "ASSOCIATE",
+                "WORKERS_INSIDE": "ASSOCIATE",
+                "VISITORS_INSIDE": "VISITOR",
+            }
             if presence not in presence_types:
                 return api_error("Invalid presence filter", 422)
             latest_presence = _latest_accepted_gate_events()
@@ -963,7 +1156,11 @@ def gate_history(request):
             )
             stmt = stmt.where(GateTransaction.id.in_(inside_entries))
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc()).offset((page - 1) * size).limit(size)).all()
+        rows = db.scalars(
+            stmt.order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+        ).all()
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_gate(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
@@ -981,26 +1178,49 @@ def gate_report(request):
     db = database()
     try:
         date_bounds = _transaction_date_bounds(
-            request.GET, legacy_date_param="report_date", default_today=True, today=business_today()
+            request.GET, legacy_date_param="report_date", default_today=True, today=today_local()
         )
         target_start, target_end = date_bounds
-        retired_associates = select(
-            AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
-            AssociateQrCredentialEvent.associate_id.label("associate_pk"),
-        ).where(AssociateQrCredentialEvent.previous_associate_id.is_not(None)).subquery()
+        retired_associates = (
+            select(
+                AssociateQrCredentialEvent.previous_associate_id.label("retired_id"),
+                AssociateQrCredentialEvent.associate_id.label("associate_pk"),
+            )
+            .where(AssociateQrCredentialEvent.previous_associate_id.is_not(None))
+            .subquery()
+        )
         canonical_associate_pk = func.coalesce(Associate.id, retired_associates.c.associate_pk)
         accepted = GateTransaction.validation_result == "ACCEPTED"
-        counts_stmt = select(
+        counts_stmt = (
+            select(
                 func.count(GateTransaction.id).label("total_transactions"),
                 func.coalesce(
                     func.sum(
-                        case((and_(GateTransaction.validation_result == "ACCEPTED", GateTransaction.event_type == "ENTRY"), 1), else_=0)
+                        case(
+                            (
+                                and_(
+                                    GateTransaction.validation_result == "ACCEPTED",
+                                    GateTransaction.event_type == "ENTRY",
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
                     ),
                     0,
                 ).label("accepted_entries"),
                 func.coalesce(
                     func.sum(
-                        case((and_(GateTransaction.validation_result == "ACCEPTED", GateTransaction.event_type == "EXIT"), 1), else_=0)
+                        case(
+                            (
+                                and_(
+                                    GateTransaction.validation_result == "ACCEPTED",
+                                    GateTransaction.event_type == "EXIT",
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
                     ),
                     0,
                 ).label("accepted_exits"),
@@ -1009,27 +1229,60 @@ def gate_report(request):
                     0,
                 ).label("rejected"),
                 (
-                    func.count(func.distinct(case((and_(accepted, GateTransaction.person_type == "ASSOCIATE"), canonical_associate_pk), else_=None)))
-                    + func.count(func.distinct(case((and_(accepted, GateTransaction.person_type == "VISITOR"), GateTransaction.person_id), else_=None)))
-                    + func.count(func.distinct(case((and_(accepted, GateTransaction.person_type.not_in(("ASSOCIATE", "VISITOR"))), GateTransaction.person_id), else_=None)))
+                    func.count(
+                        func.distinct(
+                            case(
+                                (and_(accepted, GateTransaction.person_type == "ASSOCIATE"), canonical_associate_pk),
+                                else_=None,
+                            )
+                        )
+                    )
+                    + func.count(
+                        func.distinct(
+                            case(
+                                (and_(accepted, GateTransaction.person_type == "VISITOR"), GateTransaction.person_id),
+                                else_=None,
+                            )
+                        )
+                    )
+                    + func.count(
+                        func.distinct(
+                            case(
+                                (
+                                    and_(accepted, GateTransaction.person_type.not_in(("ASSOCIATE", "VISITOR"))),
+                                    GateTransaction.person_id,
+                                ),
+                                else_=None,
+                            )
+                        )
+                    )
                 ).label("unique_persons"),
-            ).select_from(GateTransaction).outerjoin(
+            )
+            .select_from(GateTransaction)
+            .outerjoin(
                 Associate,
                 and_(GateTransaction.person_type == "ASSOCIATE", GateTransaction.person_id == Associate.associate_id),
-            ).outerjoin(
-                retired_associates,
-                and_(GateTransaction.person_type == "ASSOCIATE", GateTransaction.person_id == retired_associates.c.retired_id),
             )
+            .outerjoin(
+                retired_associates,
+                and_(
+                    GateTransaction.person_type == "ASSOCIATE",
+                    GateTransaction.person_id == retired_associates.c.retired_id,
+                ),
+            )
+        )
         counts = db.execute(
-            _filter_transaction_dates(counts_stmt, GateTransaction.event_date, date_bounds)
+            _filter_gate_transaction_dates(
+                counts_stmt, request.GET, date_bounds, legacy_date_param="report_date", default_today=True
+            )
         ).one()
-        rows_stmt = _filter_transaction_dates(
-            select(GateTransaction), GateTransaction.event_date, date_bounds
+        rows_stmt = _filter_gate_transaction_dates(
+            select(GateTransaction), request.GET, date_bounds,
+            legacy_date_param="report_date", default_today=True,
         )
         rows = list(
             db.scalars(
-                rows_stmt
-                .order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())
+                rows_stmt.order_by(GateTransaction.scan_timestamp.desc().nulls_last(), GateTransaction.id.desc())
             )
         )
         latest_people_events = _latest_accepted_gate_events()
@@ -1041,22 +1294,27 @@ def gate_report(request):
         ).all()
         details = _resolve_person_details(db, [*inside_rows, *rows])
         inside_people = [serialize_gate(event, *details.get(event.person_id, (None, None))) for event in inside_rows]
-        return JsonResponse({"date": target_start.isoformat(),
-            "date_start": target_start.isoformat(), "date_end": target_end.isoformat(),
-            "total_transactions": counts.total_transactions,
-            "accepted_entries": counts.accepted_entries,
-            "accepted_exits": counts.accepted_exits,
-            "estimated_associates_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
-            "estimated_visitors_inside": sum(event.person_type == "VISITOR" for event in inside_rows),
-            # Backward-compatible aliases
-            "estimated_workers_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
-            "associates_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
-            "visitors_inside": [person for person in inside_people if person["person_type"] == "VISITOR"],
-            # Backward-compatible aliases
-            "workers_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
-            "rejected": counts.rejected,
-            "unique_persons": counts.unique_persons,
-            "transactions": [serialize_gate(row, *details.get(row.person_id, (None, None))) for row in rows]})
+        return JsonResponse(
+            {
+                "date": target_start.isoformat(),
+                "date_start": target_start.isoformat(),
+                "date_end": target_end.isoformat(),
+                "total_transactions": counts.total_transactions,
+                "accepted_entries": counts.accepted_entries,
+                "accepted_exits": counts.accepted_exits,
+                "estimated_associates_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
+                "estimated_visitors_inside": sum(event.person_type == "VISITOR" for event in inside_rows),
+                # Backward-compatible aliases
+                "estimated_workers_inside": sum(event.person_type == "ASSOCIATE" for event in inside_rows),
+                "associates_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
+                "visitors_inside": [person for person in inside_people if person["person_type"] == "VISITOR"],
+                # Backward-compatible aliases
+                "workers_inside": [person for person in inside_people if person["person_type"] == "ASSOCIATE"],
+                "rejected": counts.rejected,
+                "unique_persons": counts.unique_persons,
+                "transactions": [serialize_gate(row, *details.get(row.person_id, (None, None))) for row in rows],
+            }
+        )
     except TransactionDateFilterError as exc:
         return api_error(str(exc), 422)
     except ValueError:
@@ -1084,13 +1342,24 @@ def visitors(request):
             saved = None
             try:
                 db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-                visitor = register_visitor(db, name=values.name, company_name=values.company_name, location=values.location,
-                    host=values.host, purpose=values.purpose, contact_no=values.contact_no, aadhaar_no=values.aadhaar_no,
-                    photo_path=None, operator_id=request.operator["id"])
+                visitor = register_visitor(
+                    db,
+                    name=values.name,
+                    company_name=values.company_name,
+                    location=values.location,
+                    host=values.host,
+                    purpose=values.purpose,
+                    contact_no=values.contact_no,
+                    aadhaar_no=values.aadhaar_no,
+                    photo_path=None,
+                    operator_id=request.operator["id"],
+                )
                 if photo:
                     app_settings.visitor_upload_dir.mkdir(parents=True, exist_ok=True)
                     saved = app_settings.visitor_upload_dir / f"{visitor.visitor_id}.jpg"
-                    saved.write_bytes(photo); visitor.photo_path = saved.name; db.flush()
+                    saved.write_bytes(photo)
+                    visitor.photo_path = saved.name
+                    db.flush()
                 db.commit()
                 return JsonResponse(serialize_visitor(visitor), status=201)
             except AadhaarVerificationError:
@@ -1109,7 +1378,8 @@ def visitors(request):
                     saved.unlink(missing_ok=True)
                 logger.error("Visitor registration failed (%s)", type(exc).__name__)
                 return api_error("Registration could not be completed", 409)
-        page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
+        page = max(1, int(request.GET.get("page", 1)))
+        size = min(100, max(1, int(request.GET.get("page_size", 25))))
         date_bounds = _transaction_date_bounds(request.GET, default_today=True)
         start_date, end_date = date_bounds
         local_start = datetime.combine(start_date, time.min, tzinfo=site_tz())
@@ -1137,15 +1407,29 @@ def visitors(request):
         if status:
             stmt = stmt.where(Visitor.status == status)
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(Visitor.registration_timestamp.desc().nulls_last(), Visitor.id.desc()).offset((page - 1) * size).limit(size)).all()
-        period_counts = db.execute(select(
-            func.count(Visitor.id).label("total_visitors"),
-            func.sum(case((Visitor.status == "Active", 1), else_=0)).label("active"),
-            func.sum(case((Visitor.status == "Inactive", 1), else_=0)).label("inactive"),
-        ).where(*date_clause)).one()
-        return JsonResponse({"items": [serialize_visitor(v) for v in rows], "page": page, "page_size": size,
-            "total": total, "total_visitors": period_counts.total_visitors or 0,
-            "active": period_counts.active or 0, "inactive": period_counts.inactive or 0})
+        rows = db.scalars(
+            stmt.order_by(Visitor.registration_timestamp.desc().nulls_last(), Visitor.id.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+        ).all()
+        period_counts = db.execute(
+            select(
+                func.count(Visitor.id).label("total_visitors"),
+                func.sum(case((Visitor.status == "Active", 1), else_=0)).label("active"),
+                func.sum(case((Visitor.status == "Inactive", 1), else_=0)).label("inactive"),
+            ).where(*date_clause)
+        ).one()
+        return JsonResponse(
+            {
+                "items": [serialize_visitor(v) for v in rows],
+                "page": page,
+                "page_size": size,
+                "total": total,
+                "total_visitors": period_counts.total_visitors or 0,
+                "active": period_counts.active or 0,
+                "inactive": period_counts.inactive or 0,
+            }
+        )
     except TransactionDateFilterError as exc:
         return api_error(str(exc), 422)
     except ValueError:
@@ -1171,7 +1455,9 @@ def visitor_photo(request, visitor_id):
     db = database()
     try:
         visitor = db.scalar(select(Visitor).where(Visitor.visitor_id == visitor_id))
-        path = app_settings.visitor_upload_dir / Path(visitor.photo_path).name if visitor and visitor.photo_path else None
+        path = (
+            app_settings.visitor_upload_dir / Path(visitor.photo_path).name if visitor and visitor.photo_path else None
+        )
         if not path or not path.is_file():
             return api_error("Photo not found", 404)
         return FileResponse(path.open("rb"), content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
@@ -1202,18 +1488,29 @@ def visitor_card(request, visitor_id):
 @require_POST
 @roles("ADMIN", "CANTEEN")
 def canteen_scan(request):
-    body = parse_body(request) or {}; qr_code = str(body.get("qr_code", "")).strip()
+    body = parse_body(request) or {}
+    qr_code = str(body.get("qr_code", "")).strip()
     if not qr_code or len(qr_code) > 120:
         return api_error("Invalid QR code", 422)
     db = database()
     try:
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-        result = canteen_service.process_scan(db, qr_code, request.operator["id"]); db.commit()
-        return JsonResponse({"accepted": result.accepted, "reason": result.reason, "person": result.person,
-            "gate_entry_time": result.gate_entry_time, "transaction_id": result.transaction_id,
-            "meal_type": result.meal_type})
+        result = canteen_service.process_scan(db, qr_code, request.operator["id"])
+        db.commit()
+        return JsonResponse(
+            {
+                "accepted": result.accepted,
+                "reason": result.reason,
+                "person": result.person,
+                "gate_entry_time": result.gate_entry_time,
+                "transaction_id": result.transaction_id,
+                "meal_type": result.meal_type,
+            }
+        )
     except Exception as exc:
-        db.rollback(); logger.error("Canteen scan failed (%s)", type(exc).__name__); return api_error("Canteen scan could not be completed", 409)
+        db.rollback()
+        logger.error("Canteen scan failed (%s)", type(exc).__name__)
+        return api_error("Canteen scan could not be completed", 409)
     finally:
         db.close()
 
@@ -1246,11 +1543,10 @@ def qr_decode(request):
 def canteen_history(request):
     db = database()
     try:
-        page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
+        page = max(1, int(request.GET.get("page", 1)))
+        size = min(100, max(1, int(request.GET.get("page_size", 25))))
         date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="business_date")
-        stmt = _filter_transaction_dates(
-            select(CanteenTransaction), CanteenTransaction.business_date, date_bounds
-        )
+        stmt = _filter_transaction_dates(select(CanteenTransaction), CanteenTransaction.business_date, date_bounds)
         person_id = request.GET.get("person_id") or request.GET.get("worker_id")
         if person_id:
             public_id = person_id.strip().upper()
@@ -1266,7 +1562,11 @@ def canteen_history(request):
         if request.GET.get("meal_type"):
             stmt = stmt.where(CanteenTransaction.meal_type == request.GET["meal_type"])
         total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-        rows = db.scalars(stmt.order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc()).offset((page - 1) * size).limit(size)).all()
+        rows = db.scalars(
+            stmt.order_by(CanteenTransaction.scan_timestamp.desc().nulls_last(), CanteenTransaction.id.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+        ).all()
         pmap = _resolve_person_details(db, rows, "person_id")
         items = [serialize_canteen(r, *pmap.get(r.person_id, (None, None))) for r in rows]
         return JsonResponse({"items": items, "page": page, "page_size": size, "total": total})
@@ -1283,9 +1583,7 @@ def canteen_history(request):
 def canteen_report(request):
     db = database()
     try:
-        date_bounds = _transaction_date_bounds(
-            request.GET, legacy_date_param="report_date", default_today=True
-        )
+        date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="report_date", default_today=True)
         target_start, target_end = date_bounds
         rows_stmt = _filter_transaction_dates(
             select(CanteenTransaction), CanteenTransaction.business_date, date_bounds
@@ -1297,6 +1595,7 @@ def canteen_report(request):
         associate_id_aliases = _current_associate_ids_for(
             db, {row.person_id for row in rows if row.person_type == "ASSOCIATE"}
         )
+
         def person_key(row):
             return associate_id_aliases.get(row.person_id, row.person_id)
 
@@ -1312,19 +1611,25 @@ def canteen_report(request):
         unique_people = {(r.person_type, person_key(r)) for r in accepted}
         unique_associates = {person_key(r) for r in accepted if r.person_type == "ASSOCIATE"}
         unique_visitors = {r.person_id for r in accepted if r.person_type == "VISITOR"}
-        return JsonResponse({"date": target_start.isoformat(),
-            "date_start": target_start.isoformat(), "date_end": target_end.isoformat(),
-            "total_scans": len(rows), "successful_scans": len(accepted),
-            "unique_people": len(unique_people),
-            "unique_associates": len(unique_associates),
-            "unique_visitors": len(unique_visitors),
-            # Backward-compatible alias
-            "unique_workers": len(unique_associates),
-            "rejected_scans": len(rejected),
-            "duplicate_attempts": sum(r.rejection_reason == "MEAL_ALREADY_CONSUMED" for r in rejected),
-            "no_gate_entry": sum(r.rejection_reason == "NO_GATE_ENTRY" for r in rejected),
-            "meal_stats": meal_stats,
-            "transactions": [serialize_canteen(r, *person_details.get(r.person_id, (None, None))) for r in rows]})
+        return JsonResponse(
+            {
+                "date": target_start.isoformat(),
+                "date_start": target_start.isoformat(),
+                "date_end": target_end.isoformat(),
+                "total_scans": len(rows),
+                "successful_scans": len(accepted),
+                "unique_people": len(unique_people),
+                "unique_associates": len(unique_associates),
+                "unique_visitors": len(unique_visitors),
+                # Backward-compatible alias
+                "unique_workers": len(unique_associates),
+                "rejected_scans": len(rejected),
+                "duplicate_attempts": sum(r.rejection_reason == "MEAL_ALREADY_CONSUMED" for r in rejected),
+                "no_gate_entry": sum(r.rejection_reason == "NO_GATE_ENTRY" for r in rejected),
+                "meal_stats": meal_stats,
+                "transactions": [serialize_canteen(r, *person_details.get(r.person_id, (None, None))) for r in rows],
+            }
+        )
     except TransactionDateFilterError as exc:
         return api_error(str(exc), 422)
     except ValueError:

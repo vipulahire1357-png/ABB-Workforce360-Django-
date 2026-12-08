@@ -1,4 +1,5 @@
 """Local Django settings; application records remain in the existing SQLite file."""
+
 from sqlalchemy.engine import make_url
 from backend.config import ROOT, settings as legacy_settings
 
@@ -7,10 +8,15 @@ legacy_settings.validate_production()
 BASE_DIR = ROOT
 if legacy_settings.is_production and not legacy_settings.session_secret:
     raise RuntimeError("WIR_SESSION_SECRET is required in production")
-SECRET_KEY = legacy_settings.session_secret or ("" if legacy_settings.is_production else "development-only-secret-configure-WIR_SESSION_SECRET")
+SECRET_KEY = legacy_settings.session_secret or (
+    "" if legacy_settings.is_production else "development-only-secret-configure-WIR_SESSION_SECRET"
+)
 DEBUG = legacy_settings.debug
-ALLOWED_HOSTS = ([host.strip() for host in legacy_settings.allowed_hosts.split(",") if host.strip()]
-                 if legacy_settings.allowed_hosts else ["127.0.0.1", "localhost"])
+ALLOWED_HOSTS = (
+    [host.strip() for host in legacy_settings.allowed_hosts.split(",") if host.strip()]
+    if legacy_settings.allowed_hosts
+    else ["127.0.0.1", "localhost"]
+)
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in legacy_settings.csrf_trusted_origins.split(",") if origin.strip()]
 ROOT_URLCONF = "workforce360.urls"
 WSGI_APPLICATION = "workforce360.wsgi.application"
@@ -27,15 +33,22 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
-TEMPLATES = [{
-    "BACKEND": "django.template.backends.django.DjangoTemplates",
-    "DIRS": [], "APP_DIRS": True,
-    "OPTIONS": {"context_processors": [
-        "django.template.context_processors.request",
-        "django.template.context_processors.csrf",
-    ]},
-}]
-DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": str(make_url(legacy_settings.database_url).database)}}
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.template.context_processors.csrf",
+            ]
+        },
+    }
+]
+DATABASES = {
+    "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": str(make_url(legacy_settings.database_url).database)}
+}
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = legacy_settings.site_timezone
 USE_I18N = True
@@ -69,11 +82,13 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {"workforce_json": {"()": "backend.logging_config.JsonFormatter"}},
-    "handlers": {"workforce_console": {
-        "class": "logging.StreamHandler",
-        "stream": "ext://sys.stdout",
-        "formatter": "workforce_json",
-    }},
+    "handlers": {
+        "workforce_console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": "workforce_json",
+        }
+    },
     "loggers": {
         "webapp.views": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
         "webapp.apps": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},

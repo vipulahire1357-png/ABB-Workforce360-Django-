@@ -27,7 +27,6 @@ def validate_site_timezone() -> None:
     site_tz()
 
 
-
 def now_local() -> datetime:
     """Current wall-clock datetime in the site timezone."""
     return datetime.now(site_tz())

@@ -11,9 +11,19 @@ from backend.services.aadhaar import has_duplicate_aadhaar
 from backend.services.timezone import site_tz, now_local
 
 
-def register_visitor(db: Session, *, name: str, company_name: str, location: str,
-                     host: str, purpose: str, contact_no: str, aadhaar_no: str,
-                     photo_path: str | None, operator_id: int | None) -> Visitor:
+def register_visitor(
+    db: Session,
+    *,
+    name: str,
+    company_name: str,
+    location: str,
+    host: str,
+    purpose: str,
+    contact_no: str,
+    aadhaar_no: str,
+    photo_path: str | None,
+    operator_id: int | None,
+) -> Visitor:
     """Create a new visitor with atomic number allocation.
 
     The registration expires at 23:59:59 on the registration date (site timezone).
@@ -26,21 +36,14 @@ def register_visitor(db: Session, *, name: str, company_name: str, location: str
         raise ValueError("Aadhaar number already registered for an active visitor.")
 
     # Check duplicate contact
-    existing_contact = db.scalar(
-        select(Visitor).where(Visitor.contact_no == contact_no, Visitor.status == "Active")
-    )
+    existing_contact = db.scalar(select(Visitor).where(Visitor.contact_no == contact_no, Visitor.status == "Active"))
     if existing_contact:
         raise ValueError("Contact number already registered for an active visitor.")
 
     # Atomic visitor number allocation
-    db.execute(
-        Sequence.__table__.insert().prefix_with("OR IGNORE")
-        .values(name="visitor_no", value=0)
-    )
+    db.execute(Sequence.__table__.insert().prefix_with("OR IGNORE").values(name="visitor_no", value=0))
     seq = db.execute(
-        update(Sequence).where(Sequence.name == "visitor_no")
-        .values(value=Sequence.value + 1)
-        .returning(Sequence.value)
+        update(Sequence).where(Sequence.name == "visitor_no").values(value=Sequence.value + 1).returning(Sequence.value)
     ).scalar_one()
 
     visitor_no = f"WF-V-{seq}"
@@ -72,9 +75,7 @@ def expire_stale_visitors(db: Session) -> int:
     """Mark expired visitors as Inactive. Returns count updated."""
     now = now_local()
     result = db.execute(
-        update(Visitor)
-        .where(Visitor.status == "Active", Visitor.expiration_timestamp < now)
-        .values(status="Inactive")
+        update(Visitor).where(Visitor.status == "Active", Visitor.expiration_timestamp < now).values(status="Inactive")
     )
     db.commit()
     return result.rowcount

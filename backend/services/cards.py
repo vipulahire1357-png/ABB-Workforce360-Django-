@@ -76,7 +76,9 @@ def _wrap(text: str, font: str, size: float, max_width: float) -> list[str]:
     return lines or [""]
 
 
-def _fit_lines(text: str, font: str, start: float, minimum: float, max_width: float, max_lines: int) -> tuple[list[str], float]:
+def _fit_lines(
+    text: str, font: str, start: float, minimum: float, max_width: float, max_lines: int
+) -> tuple[list[str], float]:
     size = start
     while size >= minimum:
         lines = _wrap(text, font, size, max_width)
@@ -93,7 +95,9 @@ def _draw_lines(c: canvas.Canvas, lines: list[str], x: float, y: float, font: st
         y -= leading
 
 
-def _draw_lines_centered(c: canvas.Canvas, lines: list[str], center_x: float, y: float, font: str, size: float, leading: float) -> None:
+def _draw_lines_centered(
+    c: canvas.Canvas, lines: list[str], center_x: float, y: float, font: str, size: float, leading: float
+) -> None:
     c.setFont(font, size)
     for line in lines:
         c.drawCentredString(center_x, y, line)
@@ -120,7 +124,16 @@ def _draw_logo(c: canvas.Canvas, x: float, y: float, box_w: float, box_h: float)
             renderPDF.draw(drawing, c, 0, 0)
             c.restoreState()
         else:
-            c.drawImage(ImageReader(str(logo)), x, y, width=box_w, height=box_h, preserveAspectRatio=True, mask="auto", anchor="c")
+            c.drawImage(
+                ImageReader(str(logo)),
+                x,
+                y,
+                width=box_w,
+                height=box_h,
+                preserveAspectRatio=True,
+                mask="auto",
+                anchor="c",
+            )
     except Exception as exc:
         raise CardAssetError("The official Workforce360 logo asset is invalid.") from exc
 
@@ -140,12 +153,14 @@ def _draw_card_base(c: canvas.Canvas) -> None:
     c.roundRect(1 * mm, 1 * mm, W - 2 * mm, H - 2 * mm, 2.8 * mm, fill=0, stroke=1)
 
 
-def _draw_qr_code(c: canvas.Canvas, qr_value: str, y: float, size: float, regular: str,
-                  public_id: str | None = None) -> None:
+def _draw_qr_code(
+    c: canvas.Canvas, qr_value: str, y: float, size: float, regular: str, public_id: str | None = None
+) -> None:
     qr = QrCodeWidget(qr_value, barLevel="M")
     x0, y0, x1, y1 = qr.getBounds()
-    drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0),
-                                                -x0 * size / (x1 - x0), -y0 * size / (y1 - y0)])
+    drawing = Drawing(
+        size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), -x0 * size / (x1 - x0), -y0 * size / (y1 - y0)]
+    )
     drawing.add(qr)
     x = (W - size) / 2
     c.setFillColor(white)
@@ -197,8 +212,17 @@ def _draw_front(c: canvas.Canvas, associate, regular: str, bold: str, qr_value: 
     _draw_header(c, "WORKFORCE360 ASSOCIATE ID", regular, bold)
 
     photo_x, photo_y, photo_w, photo_h = 15 * mm, 35.5 * mm, 24 * mm, 27 * mm
-    c.drawImage(_photo_reader(associate), photo_x, photo_y, width=photo_w, height=photo_h, preserveAspectRatio=False, mask="auto")
-    c.setStrokeColor(HexColor("#000000")); c.setLineWidth(0.55)
+    c.drawImage(
+        _photo_reader(associate),
+        photo_x,
+        photo_y,
+        width=photo_w,
+        height=photo_h,
+        preserveAspectRatio=False,
+        mask="auto",
+    )
+    c.setStrokeColor(HexColor("#000000"))
+    c.setLineWidth(0.55)
     c.rect(photo_x, photo_y, photo_w, photo_h, fill=0, stroke=1)
 
     identity_w = W - 8 * mm
