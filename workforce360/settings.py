@@ -79,5 +79,6 @@ LOGGING = {
         "webapp.apps": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
         "backend.services.aadhaar": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
         "backend.services.identity": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
+        "backend.services.system_exit": {"handlers": ["workforce_console"], "level": "INFO", "propagate": False},
     },
 }

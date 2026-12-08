@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     aadhaar_encryption_key_previous: str = ""
     qr_encryption_key: str = ""
     site_timezone: str = "Asia/Kolkata"
+    system_exit_hour: int = 3
+    manual_exit_associate_hour: int = 22
+    manual_exit_visitor_hour: int = 20
+    system_exit_enabled: bool = True
     cookie_secure: bool = False
 
     # Backward compatibility: accept old env var names
@@ -67,6 +71,20 @@ class Settings(BaseSettings):
             try: Fernet(self.qr_encryption_key.encode())
             except Exception as exc: raise RuntimeError("WIR_QR_ENCRYPTION_KEY must be a valid Fernet key") from exc
 
+    def validate_gate_policy(self):
+        hours = {
+            "WIR_SYSTEM_EXIT_HOUR": self.system_exit_hour,
+            "WIR_MANUAL_EXIT_ASSOCIATE_HOUR": self.manual_exit_associate_hour,
+            "WIR_MANUAL_EXIT_VISITOR_HOUR": self.manual_exit_visitor_hour,
+        }
+        for label, value in hours.items():
+            if isinstance(value, bool) or not 0 <= int(value) <= 23:
+                raise RuntimeError(f"{label} must be a whole hour between 0 and 23")
+        if self.manual_exit_associate_hour <= self.system_exit_hour:
+            raise RuntimeError("WIR_MANUAL_EXIT_ASSOCIATE_HOUR must be later than WIR_SYSTEM_EXIT_HOUR")
+        if self.manual_exit_visitor_hour <= self.system_exit_hour:
+            raise RuntimeError("WIR_MANUAL_EXIT_VISITOR_HOUR must be later than WIR_SYSTEM_EXIT_HOUR")
+
     @property
     def is_production(self) -> bool:
         environment = self.environment.strip().lower()
@@ -75,6 +93,7 @@ class Settings(BaseSettings):
         return environment == "production"
 
     def validate_production(self):
+        self.validate_gate_policy()
         if not self.is_production:
             return
         self.validate_secrets()

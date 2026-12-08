@@ -268,7 +268,7 @@
             <h1 class="page-title">Gate Entry &amp; Exit</h1>
             <p class="page-subtitle">Scan an associate or visitor ID QR code.</p>
           </div>
-          <button class="btn btn-secondary" id="manual-exit-btn" title="Process manual exit for associates (from 22:00 site time) or visitors (from 20:00 site time)">
+          <button class="btn btn-secondary" id="manual-exit-btn" data-associate-from="{{ manual_exit_associate_from }}" data-visitor-from="{{ manual_exit_visitor_from }}" data-system-exit-at="{{ system_exit_at }}" title="People inside and manual exit; System Exit at {{ system_exit_at }}">
             <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path fill-rule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clip-rule="evenodd"/></svg>
             Manual Exit
           </button>
@@ -289,7 +289,7 @@
           <div class="card feed-panel">
             <div class="feed-header">
               <h3><span class="pulse-dot"></span> Today's Activity</h3>
-              <button class="btn btn-secondary btn-xs" data-refresh="gate-history">Refresh</button>
+              <button class="btn btn-secondary btn-xs" data-refresh="gate-scanner">Refresh</button>
             </div>
             <div class="feed-list" id="gate-recent"></div>
           </div>
@@ -672,6 +672,6 @@
 
 </div><!-- /shell -->
 
-<script src="{% static 'webapp/app.js' %}?v=20261208-4" defer></script>
+<script src="{% static 'webapp/app.js' %}?v=20261208-system-exit-1" defer></script>
 </body>
 </html>

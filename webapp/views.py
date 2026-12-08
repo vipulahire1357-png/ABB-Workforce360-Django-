@@ -31,7 +31,7 @@ from backend.services import gate as gate_service, canteen as canteen_service
 from backend.services.visitors import register_visitor, expire_stale_visitors, serialize_visitor
 from backend.services.cards import card_pdf, CardAssetError
 from backend.services.visitor_cards import visitor_card_pdf
-from backend.services.timezone import now_local, site_tz, today_local
+from backend.services.timezone import business_today, hour_label, now_local, site_tz, today_local
 from sqlalchemy import update
 from backend.services.login_throttle import retry_after_seconds, record_failure, clear_user_failures
 
@@ -86,14 +86,14 @@ class TransactionDateFilterError(ValueError):
     """An invalid or incomplete transaction date-filter selection."""
 
 
-def _transaction_date_bounds(params, *, legacy_date_param=None, default_today=False):
+def _transaction_date_bounds(params, *, legacy_date_param=None, default_today=False, today=None):
     """Return inclusive local-date bounds for scanner/history/report requests."""
     if params.get("today_only") == "1":
-        target = today_local()
+        target = today or today_local()
         return target, target
 
     mode = (params.get("date_mode") or "").strip().lower()
-    today = today_local()
+    today = today or today_local()
 
     def parse_date(param, label):
         raw = params.get(param, "").strip()
@@ -325,6 +325,9 @@ def home(request):
             "csrf_token": get_token(request),
             "today": current_date.isoformat(),
             "today_label": current_date.strftime("%A, %d %B %Y"),
+            "manual_exit_associate_from": hour_label(app_settings.manual_exit_associate_hour),
+            "manual_exit_visitor_from": hour_label(app_settings.manual_exit_visitor_hour),
+            "system_exit_at": hour_label(app_settings.system_exit_hour),
         }
         return render(request, "webapp/index.html", context)
     return render(request, "webapp/login.html", {"csrf_token": get_token(request)})
@@ -827,8 +830,11 @@ def manual_exit(request):
         if result.accepted:
             message = f"Manual exit processed for {result.person['name']} ({result.person['person_type'].lower()})."
         elif result.reason == "MANUAL_EXIT_NOT_AVAILABLE" and result.person:
-            cutoff = "22:00" if result.person["person_type"] == "ASSOCIATE" else "20:00"
-            message = f"Manual exit is available from {cutoff} site time for this person type."
+            cutoff = result.available_from or hour_label(
+                gate_service.manual_exit_cutoff_hour(result.person["person_type"])
+            )
+            message = (f"Manual exit is available from {cutoff} site time until "
+                       f"{hour_label(app_settings.system_exit_hour)} System Exit.")
         else:
             message = {
                 "INVALID_ID": "No current associate or visitor matches that identifier.",
@@ -836,11 +842,13 @@ def manual_exit(request):
                 "RETIRED_ASSOCIATE_ID": "That Associate ID has been retired. Use the current Associate ID or Associate No.",
                 "ASSOCIATE_INACTIVE": "This associate is inactive and cannot be processed for manual exit.",
                 "VISITOR_INACTIVE": "This visitor is inactive and cannot be processed for manual exit.",
-                "NO_ENTRY_TODAY": "No accepted gate entry was found for this person today.",
-                "ALREADY_EXITED": "An accepted exit is already recorded for this person today.",
+                "VISITOR_EXPIRED": "This visitor pass has expired and cannot be exited manually; System Exit will close the open entry.",
+                "NO_ENTRY_TODAY": "No open gate entry was found for this person in the current business day.",
+                "ALREADY_EXITED": "An accepted exit is already recorded for this person in the current business day.",
             }.get(result.reason, "Manual exit was not permitted.")
         return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
-            "message": message, "person": result.person, "entry_time": result.entry_time,
+            "message": message, "available_from": result.available_from,
+            "person": result.person, "entry_time": result.entry_time,
             "remaining_seconds": result.remaining_seconds,
             "transaction_id": result.transaction_id})
     except Exception as exc:
@@ -853,11 +861,80 @@ def manual_exit(request):
 
 @require_GET
 @roles("ADMIN", "GATE")
+def gate_inside(request):
+    """List the latest accepted state for each person and manual-exit eligibility."""
+    db = database()
+    try:
+        now = now_local()
+        current_business_date = business_today()
+        latest = _latest_accepted_gate_events()
+        rows = db.scalars(
+            select(GateTransaction)
+            .join(latest, GateTransaction.id == latest.c.transaction_id)
+            .where(latest.c.position == 1, latest.c.event_type == "ENTRY")
+            .order_by(GateTransaction.scan_timestamp.asc(), GateTransaction.id.asc())
+        ).all()
+        details = _resolve_person_details(db, rows)
+        current_ids = _current_associate_ids_for(
+            db, {row.person_id for row in rows if row.person_type == "ASSOCIATE"}
+        )
+        associate_ids = {current_ids.get(row.person_id, row.person_id)
+                         for row in rows if row.person_type == "ASSOCIATE"}
+        visitor_ids = {row.person_id for row in rows if row.person_type == "VISITOR"}
+        associates = db.scalars(select(Associate).where(Associate.associate_id.in_(associate_ids))).all() if associate_ids else []
+        visitors = db.scalars(select(Visitor).where(Visitor.visitor_id.in_(visitor_ids))).all() if visitor_ids else []
+        associates_by_id = {person.associate_id: person for person in associates}
+        visitors_by_id = {person.visitor_id: person for person in visitors}
+        items = []
+        for row in rows:
+            if row.person_type == "ASSOCIATE":
+                person_id = current_ids.get(row.person_id, row.person_id)
+                record = associates_by_id.get(person_id)
+                number = record.associate_no if record else None
+            else:
+                person_id = row.person_id
+                record = visitors_by_id.get(person_id)
+                number = record.visitor_no if record else None
+            status = record.status if record else None
+            if isinstance(record, Visitor) and status == "Active":
+                expiration = record.expiration_timestamp
+                if expiration.tzinfo is None:
+                    expiration = expiration.replace(tzinfo=site_tz())
+                if now > expiration:
+                    status = "Expired"
+            allowed, available_from = gate_service.manual_exit_policy(row.person_type, now)
+            pending_system_exit = row.event_date < current_business_date
+            name, photo_url = details.get(row.person_id, (None, None))
+            items.append({
+                "person_type": row.person_type, "person_id": person_id, "number": number,
+                "name": name, "photo_url": photo_url, "status": status,
+                "entry_transaction_id": row.id,
+                "entry_time": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
+                "event_date": row.event_date.isoformat(), "pending_system_exit": pending_system_exit,
+                "manual_exit_available": bool(allowed and status == "Active" and not pending_system_exit),
+                "manual_exit_available_from": available_from,
+            })
+        return JsonResponse({
+            "items": items, "total": len(items), "business_date": current_business_date.isoformat(),
+            "policy": {
+                "associate_from": hour_label(app_settings.manual_exit_associate_hour),
+                "visitor_from": hour_label(app_settings.manual_exit_visitor_hour),
+                "system_exit_at": hour_label(app_settings.system_exit_hour),
+            },
+        })
+    finally:
+        db.close()
+
+
+@require_GET
+@roles("ADMIN", "GATE")
 def gate_history(request):
     db = database()
     try:
         page = max(1, int(request.GET.get("page", 1))); size = min(100, max(1, int(request.GET.get("page_size", 25))))
-        date_bounds = _transaction_date_bounds(request.GET, legacy_date_param="event_date")
+        date_bounds = _transaction_date_bounds(
+            request.GET, legacy_date_param="event_date", today=business_today()
+        )
         stmt = _filter_transaction_dates(select(GateTransaction), GateTransaction.event_date, date_bounds)
         if request.GET.get("person_type"):
             pt = request.GET["person_type"].upper()
@@ -904,7 +981,7 @@ def gate_report(request):
     db = database()
     try:
         date_bounds = _transaction_date_bounds(
-            request.GET, legacy_date_param="report_date", default_today=True
+            request.GET, legacy_date_param="report_date", default_today=True, today=business_today()
         )
         target_start, target_end = date_bounds
         retired_associates = select(

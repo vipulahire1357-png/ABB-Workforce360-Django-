@@ -838,24 +838,94 @@
   $("#canteen-type-filter")?.addEventListener("change", loadCanteenTransactions);
   $("#canteen-meal-filter")?.addEventListener("change", loadCanteenTransactions);
 
-  /* ---- Manual Exit Button ---- */
+  /* ---- Manual Exit: people inside + manual ID entry ---- */
+  const manualExitButton = $("#manual-exit-btn");
+  const manualExitPolicy = {
+    associateFrom: manualExitButton?.dataset.associateFrom || "22:00",
+    visitorFrom: manualExitButton?.dataset.visitorFrom || "20:00",
+    systemExitAt: manualExitButton?.dataset.systemExitAt || "03:00",
+  };
+
   function openManualExitDialog() {
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     const dialog = document.createElement("div");
-    dialog.className = "confirm-dialog";
+    dialog.className = "confirm-dialog manual-exit-dialog";
     dialog.setAttribute("role", "alertdialog");
     dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "manual-exit-title");
+    dialog.style.cssText = "max-width:900px;width:min(900px,95vw);max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:10px";
+
     const heading = document.createElement("h3");
+    heading.id = "manual-exit-title";
     heading.textContent = "Manual Exit";
     const description = document.createElement("p");
-    description.textContent = "Enter or scan the person's current Associate ID, Associate No., Visitor ID, or QR credential. Associates may exit from 22:00 site time; visitors from 20:00 site time.";
+    description.textContent = `Associates may exit from ${manualExitPolicy.associateFrom} site time; visitors from ${manualExitPolicy.visitorFrom} site time. Anyone still inside at ${manualExitPolicy.systemExitAt} is exited automatically (System Exit).`;
+
+    /* Feedback must stay the first role=alert inside the dialog. */
+    const feedback = document.createElement("div");
+    feedback.setAttribute("role", "alert");
+    feedback.hidden = true;
+    function showFeedback(message, isError) {
+      feedback.textContent = message;
+      feedback.className = isError ? "transaction-filter-error" : "manual-exit-success";
+      feedback.style.cssText = isError
+        ? ""
+        : "padding:8px 10px;border-radius:6px;background:rgba(22,163,74,.12);color:#15803d;font-size:13px";
+      feedback.hidden = false;
+    }
+
+    /* People inside */
+    const listHeader = document.createElement("div");
+    listHeader.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center";
+    const listTitle = document.createElement("b");
+    listTitle.textContent = "People inside";
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "filter-input";
+    search.placeholder = "Filter by name, ID or number…";
+    search.setAttribute("aria-label", "Filter people inside");
+    const typeFilter = document.createElement("select");
+    typeFilter.className = "filter-input";
+    typeFilter.setAttribute("aria-label", "Filter people inside by type");
+    [["", "All types"], ["ASSOCIATE", "Associates"], ["VISITOR", "Visitors"]].forEach(([value, text]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      typeFilter.append(option);
+    });
+    const refreshList = mkButton("Refresh list", "btn btn-secondary btn-xs", () => loadInside());
+    const listStatus = document.createElement("span");
+    listStatus.setAttribute("role", "status");
+    listStatus.style.cssText = "font-size:12px;color:var(--text-3);margin-left:auto";
+    listHeader.append(listTitle, search, typeFilter, refreshList, listStatus);
+
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "table-wrap";
+    tableWrap.style.cssText = "max-height:340px;overflow:auto";
+    const table = document.createElement("table");
+    table.setAttribute("aria-label", "People currently inside");
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    ["Photo", "Name", "Type", "ID / No.", "Entry time", "Status", "Action"].forEach(label => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      headRow.append(th);
+    });
+    thead.append(headRow);
+    const tbody = document.createElement("tbody");
+    table.append(thead, tbody);
+    tableWrap.append(table);
+
+    /* Manual ID entry (lost card / USB scanner) */
     const group = document.createElement("div");
     group.className = "form-group";
-    group.style.margin = "12px 0";
+    group.style.margin = "4px 0 0";
     const label = document.createElement("label");
     label.className = "form-label";
-    label.textContent = "Current identity";
+    label.textContent = "Or enter / scan an ID";
+    const inputRow = document.createElement("div");
+    inputRow.style.cssText = "display:flex;gap:8px;align-items:center";
     const input = document.createElement("input");
     input.className = "form-input";
     input.type = "text";
@@ -863,43 +933,136 @@
     input.autocapitalize = "characters";
     input.placeholder = "WFQ-… / WF-A-… / VIS-… / WFQR…";
     input.setAttribute("aria-label", "Current Associate ID, Associate No., Visitor ID, or QR credential");
-    label.append(input);
+    input.style.flex = "1";
+    const submit = mkButton("Process Exit", "btn btn-primary", () => processExit(input.value.trim(), submit, true));
+    inputRow.append(input, submit);
+    label.append(inputRow);
     group.append(label);
-    const feedback = document.createElement("div");
-    feedback.className = "transaction-filter-error";
-    feedback.setAttribute("role", "alert");
-    feedback.hidden = true;
+
     const actions = document.createElement("div");
     actions.className = "confirm-actions";
-    const cancel = mkButton("Cancel", "btn btn-secondary", () => overlay.remove());
-    const submit = mkButton("Process Exit", "btn btn-primary", process);
-    actions.append(cancel, submit);
-    dialog.append(heading, description, group, feedback, actions);
+    const close = mkButton("Close", "btn btn-secondary", () => overlay.remove());
+    actions.append(close);
+
+    dialog.append(heading, description, feedback, listHeader, tableWrap, group, actions);
     overlay.append(dialog);
     document.body.append(overlay);
-    input.focus();
+    overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); });
+    overlay.addEventListener("keydown", (event) => { if (event.key === "Escape") overlay.remove(); });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
         submit.click();
       }
     });
+    search.addEventListener("input", renderInside);
+    typeFilter.addEventListener("change", renderInside);
+    input.focus();
 
-    async function process() {
-      const identity = input.value.trim();
+    let insideItems = [];
+    let busy = false;
+
+    function renderInside() {
+      const term = search.value.trim().toLowerCase();
+      const type = typeFilter.value;
+      const visible = insideItems.filter(item =>
+        (!type || item.person_type === type) &&
+        (!term || [item.name, item.person_id, item.number].some(v => String(v || "").toLowerCase().includes(term))));
+      tbody.replaceChildren();
+      listStatus.textContent = `${visible.length} of ${insideItems.length} inside`;
+      if (!visible.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "empty-state";
+        td.style.padding = "24px";
+        td.textContent = insideItems.length ? "No people match the filter." : "Nobody is currently inside.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+      visible.forEach(item => {
+        const tr = document.createElement("tr");
+        const photoTd = document.createElement("td");
+        if (item.photo_url) {
+          const img = document.createElement("img");
+          img.className = "cell-thumb";
+          img.src = item.photo_url;
+          img.alt = item.name || "";
+          img.loading = "lazy";
+          photoTd.append(img);
+        } else {
+          photoTd.textContent = "—";
+        }
+        tr.append(photoTd);
+        cell(tr, item.name || "—", "cell-strong");
+        const typeTd = document.createElement("td");
+        typeTd.append(makeBadge(item.person_type, String(item.person_type || "unknown").toLowerCase()));
+        tr.append(typeTd);
+        const idTd = cell(tr, item.person_id, "cell-mono");
+        if (item.number) {
+          const small = document.createElement("small");
+          small.style.display = "block";
+          small.textContent = item.number;
+          idTd.append(small);
+        }
+        const timeTd = cell(tr, fmt(item.entry_time));
+        if (item.pending_system_exit) {
+          timeTd.append(" ", makeBadge("Pending System Exit", "rejected"));
+        }
+        const statusTd = document.createElement("td");
+        statusTd.append(makeBadge(item.status || "Record unavailable", item.status === "Active" ? "accepted" : "rejected"));
+        tr.append(statusTd);
+        const actionTd = document.createElement("td");
+        const exitButton = mkButton("Exit", "btn btn-primary btn-xs", () => processExit(item.person_id, exitButton, false));
+        exitButton.setAttribute("aria-label", `Exit ${item.name || item.person_id}`);
+        if (!item.manual_exit_available) {
+          exitButton.disabled = true;
+          if (item.status && item.status !== "Active") {
+            exitButton.title = `${item.status} — will be exited automatically at ${manualExitPolicy.systemExitAt} (System Exit).`;
+          } else if (item.pending_system_exit) {
+            exitButton.title = "Entry belongs to an ended business day — System Exit pending.";
+          } else {
+            exitButton.title = `Manual exit available from ${item.manual_exit_available_from} site time.`;
+          }
+        }
+        actionTd.append(exitButton);
+        tr.append(actionTd);
+        tbody.append(tr);
+      });
+    }
+
+    async function loadInside() {
+      listStatus.textContent = "Loading people inside…";
+      try {
+        const data = await api("/api/gate/inside");
+        insideItems = data?.items || [];
+        if (data?.policy) {
+          manualExitPolicy.associateFrom = data.policy.associate_from || manualExitPolicy.associateFrom;
+          manualExitPolicy.visitorFrom = data.policy.visitor_from || manualExitPolicy.visitorFrom;
+          manualExitPolicy.systemExitAt = data.policy.system_exit_at || manualExitPolicy.systemExitAt;
+        }
+        renderInside();
+      } catch (error) {
+        listStatus.textContent = error.message || "Could not load people inside.";
+      }
+    }
+
+    async function processExit(identity, trigger, fromInput) {
       if (!identity) {
-        feedback.textContent = "Enter or scan a current identity to continue.";
-        feedback.hidden = false;
+        showFeedback("Enter or scan a current identity to continue.", true);
         input.focus();
         return;
       }
-      feedback.hidden = true;
-      const originalLabel = "Process Exit";
-      submit.disabled = true;
-      cancel.disabled = true;
-      input.disabled = true;
-      btnLoad(submit, true);
-      submit.textContent = "Processing…";
+      const selected = insideItems.find(item => item.person_id === identity);
+      const personLabel = selected ? `${selected.name || identity} (${selected.person_type.toLowerCase()})` : identity;
+      if (!window.confirm(`Record a Manual Exit for ${personLabel}?`)) return;
+      if (busy) return;
+      busy = true;
+      const originalLabel = trigger.textContent;
+      btnLoad(trigger, true);
+      trigger.textContent = "Processing…";
+      if (fromInput) input.disabled = true;
       try {
         const result = await api("/api/gate/manual-exit", {
           method: "POST",
@@ -911,32 +1074,33 @@
           ? `${result.person.name} (${String(result.person.person_type).toLowerCase()}) — `
           : "";
         const message = `${personLabel}${result.message || result.reason}`;
+        showFeedback(message, !result.accepted);
+        notice(message, !result.accepted);
         if (result.accepted) {
-          overlay.remove();
-          notice(message);
-          await Promise.all([loadGateRecent(), loadDashboard()]);
-        } else {
-          feedback.textContent = message;
-          feedback.hidden = false;
-          notice(message, true);
+          if (fromInput) input.value = "";
+          await Promise.all([loadGateRecent(), loadInside()]);
         }
       } catch (error) {
-        feedback.textContent = error.message || "Manual exit could not be completed.";
-        feedback.hidden = false;
-        notice(feedback.textContent, true);
+        const message = error.message || "Manual exit could not be completed.";
+        showFeedback(message, true);
+        notice(message, true);
       } finally {
+        busy = false;
+        if (trigger.isConnected) {
+          btnLoad(trigger, false);
+          trigger.textContent = originalLabel;
+        }
         if (overlay.isConnected) {
-          submit.disabled = false;
-          cancel.disabled = false;
           input.disabled = false;
-          btnLoad(submit, false);
-          submit.textContent = originalLabel;
+          if (fromInput) input.focus();
         }
       }
     }
+
+    loadInside();
   }
 
-  $("#manual-exit-btn")?.addEventListener("click", openManualExitDialog);
+  manualExitButton?.addEventListener("click", openManualExitDialog);
 
   /* ---- Pagination builder ---- */
   function renderPagination(target, page, total, size, change) {

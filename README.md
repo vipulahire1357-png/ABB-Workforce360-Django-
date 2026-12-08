@@ -23,8 +23,8 @@ The editable PowerPoint contains a component architecture diagram and a UML doma
 - Duplicate prevention: Aadhaar and contact number uniqueness enforced at database and application level.
 - Register visitors and issue passes that expire at the end of the registration day in the configured site timezone.
 - Visitor company name dropdown (ABB / Other with conditional custom input).
-- Record accepted and rejected gate scans. Accepted scans follow the daily entry and exit rules implemented by the gate service.
-- Manual exit support for associates (after 22:00 IST) and visitors (after 20:00 IST).
+- Record accepted and rejected gate scans. Gate business days run from 03:00 to 02:59 site time so night-shift exits pair with their evening entry.
+- Automatically close open gate entries with a distinct System Exit at the business-day boundary; operators can also review people inside and record eligible manual exits.
 - Record canteen scans with four meals per day: Breakfast (07:00–09:00), Lunch (11:00–14:00), Supper (15:00–18:00), Dinner (19:00–21:00) IST.
 - Each meal can be scanned only once per person per day; scans outside meal windows are rejected.
 - View dashboard counts and filter gate and canteen transactions by date, result, and meal type.
@@ -201,6 +201,7 @@ All paths are relative to the local server root. Protected routes require an aut
 | `POST /api/associates/{id}/qr-credential` | Replace current Associate ID and QR credential | `ADMIN` |
 | `POST /api/gate/scan`, `GET /api/gate/transactions`, `GET /api/gate/report` | Gate scans and reports | `ADMIN`, `GATE` |
 | `POST /api/gate/manual-exit` | Manual exit by current Associate ID, Associate No., Visitor ID, or active QR; from 22:00 for associates and 20:00 for visitors in site time | `ADMIN`, `GATE` |
+| `GET /api/gate/inside` | Latest accepted ENTRY states with identity, status, and manual-exit eligibility | `ADMIN`, `GATE` |
 | `GET/POST /api/visitors`, `GET /api/visitors/{id}` | Visitor registration and lookup | `ADMIN`, `GATE` |
 | `GET /api/visitors/{id}/photo`, `GET /api/visitors/{id}/id-card` | Visitor photo or PDF pass | `ADMIN`, `GATE` |
 | `POST /api/canteen/scan`, `GET /api/canteen/transactions`, `GET /api/canteen/report` | Canteen scans and reports | `ADMIN`, `CANTEEN` |
@@ -219,6 +220,30 @@ The following `/api/workers/` routes are maintained as aliases for backward comp
 New associate cards use random versioned QR tokens. Existing printed associate cards continue to work after migration as `LEGACY` credentials. Administrators can use **Replace ID & QR** to issue a new public Associate ID and random QR credential together. This immediately retires the old ID and invalidates the previous QR. The existing Associate No. and internal associate record remain unchanged, and replacement reason and retired ID are recorded in the audit history without storing bearer tokens. Download a fresh ID card after replacement; it prints the current public Associate ID and embeds the current QR credential.
 | `/api/workers/{id}/photo` | `/api/associates/{id}/photo` |
 | `/api/workers/{id}/id-card` | `/api/associates/{id}/id-card` |
+
+## Gate business day and System Exit
+
+Gate business days start at `WIR_SYSTEM_EXIT_HOUR` (default `03:00`) in `WIR_SITE_TIMEZONE` (default `Asia/Kolkata`). An accepted entry without an accepted exit is closed at the end of its business day with an accepted EXIT marked `System Exit`. The system exit works for associates and visitors, including inactive associates and expired visitor passes; it does not change their status or delete earlier transactions. Repeated and concurrent runs are serialized and safe. No database migration is required.
+
+Manual exits remain available by current Associate ID, Associate No., Visitor ID, or active QR credential. The default eligibility window is from `WIR_MANUAL_EXIT_ASSOCIATE_HOUR=22` for associates and `WIR_MANUAL_EXIT_VISITOR_HOUR=20` for visitors until System Exit. The Gate Scanner dialog lists current inside states and supports search and type filtering; each exit requires confirmation. Set `WIR_SYSTEM_EXIT_ENABLED=false` to turn off automatic exits. These values are validated at startup.
+
+### Windows scheduled execution
+
+System Exit runs as an external Windows Task Scheduler task, not a web-server thread, so development autoreload and multiple server processes cannot create competing schedulers. Before the first production run, make a verified database backup and inspect the number of open entries that would be closed:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py run_system_exit --dry-run
+```
+
+Review the count (the first run may include historical open entries). Run the command once manually after reviewing it, then register the daily task for 03:05 using an account with access to the project and database:
+
+```powershell
+.\deploy\windows\install-system-exit-task.ps1 -ProjectRoot (Get-Location).Path -ServiceAccount 'COMPUTER\workforce360'
+```
+
+The installer prompts for that account's password and registers a “Start when available” task. If the computer was off at 03:05, Windows runs it when available. Check Task Scheduler's Last Run Result and `data\logs\system-exit.log` after the first run and periodically. To recover after a missed run, first run `run_system_exit --dry-run`, review the count, then run `run_system_exit`; it closes all ended business days and is safe to repeat. Keep the task enabled only when `WIR_SYSTEM_EXIT_ENABLED=true`.
+
+For local/manual operation, run `python manage.py run_system_exit` (or the virtual-environment Python equivalent). `--dry-run` performs no writes.
 
 ## Canteen meal schedule
 

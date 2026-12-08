@@ -14,6 +14,9 @@ class WebappConfig(AppConfig):
             logger = logging.getLogger(__name__)
             try:
                 from backend.config import settings
+                settings.validate_gate_policy()
+                from backend.services.timezone import validate_site_timezone
+                validate_site_timezone()
                 if settings.is_production:
                     settings.validate_production()
                     from backend.migrations.cli import check_database

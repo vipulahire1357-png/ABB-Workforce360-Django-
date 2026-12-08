@@ -31,6 +31,7 @@ urlpatterns = [
     # Gate endpoints
     path("api/gate/scan", views.gate_scan),
     path("api/gate/manual-exit", views.manual_exit),
+    path("api/gate/inside", views.gate_inside),
     path("api/gate/transactions", views.gate_history),
     path("api/gate/report", views.gate_report),
 

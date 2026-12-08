@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from backend import db as dbmod
 from backend.models import Base, Admin, Associate, Visitor, GateTransaction, CanteenTransaction, Sequence, LoginAttempt, AssociateQrCredentialEvent
 from backend.services.identity import encrypt_aadhaar, decrypt_associate_qr_token, resolve_associate_qr
-from backend.services.timezone import now_local
+from backend.services.timezone import business_date_for, now_local
 
 
 @override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
@@ -437,6 +437,42 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.assertFalse(response.json()["accepted"]); self.assertEqual(response.json()["reason"],reason)
         with dbmod.SessionLocal() as db:
             self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(),2)
+
+    def test_gate_inside_lists_latest_open_associate_and_visitor_with_policy(self):
+        associate_id = self.add_associate()
+        now = now_local().replace(hour=22, minute=30, second=0, microsecond=0)
+        visitor_id = "VIS-GATE-INSIDE"
+        event_date = business_date_for(now)
+        with dbmod.SessionLocal() as db:
+            db.add(Visitor(
+                visitor_no="WF-V-INSIDE", visitor_id=visitor_id, name="Inside Visitor",
+                company_name="Example", location="Site", host="Host", purpose="Visit",
+                contact_no="9876543221", aadhaar_last4="3221", photo_path=None,
+                registration_timestamp=now - timedelta(hours=1),
+                expiration_timestamp=now + timedelta(hours=1), status="Active",
+            ))
+            db.add_all([
+                GateTransaction(event_date=event_date, scan_timestamp=now - timedelta(hours=2),
+                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
+                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
+                GateTransaction(event_date=event_date, scan_timestamp=now - timedelta(hours=1),
+                    person_id=visitor_id, person_type="VISITOR", event_type="ENTRY",
+                    qr_code_scanned=visitor_id, validation_result="ACCEPTED"),
+            ])
+            db.commit()
+        self.assertEqual(self.client.get("/api/gate/inside").status_code, 401)
+        self.login("gate-user", "gate-password-long")
+        with patch("webapp.views.now_local", return_value=now), patch(
+            "webapp.views.business_today", return_value=event_date
+        ):
+            response = self.client.get("/api/gate/inside")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["total"], 2)
+        self.assertEqual({item["person_type"] for item in payload["items"]}, {"ASSOCIATE", "VISITOR"})
+        self.assertTrue(all(item["manual_exit_available"] for item in payload["items"]))
+        self.assertTrue(all(item["event_date"] == event_date.isoformat() for item in payload["items"]))
+        self.assertEqual(payload["policy"]["system_exit_at"], "03:00")
 
     def test_manual_exit_resolves_associate_id_associate_no_secure_qr_and_history_aliases(self):
         from backend.services.identity import issue_associate_qr_token

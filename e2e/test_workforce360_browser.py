@@ -155,6 +155,7 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page()
+        page.on("dialog", lambda dialog: dialog.accept())
         page.goto(browser_server)
         page.locator("#login-username").fill("browser-admin")
         page.locator("#login-password").fill("Browser-Only-Password-123!")
@@ -180,17 +181,13 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         page.locator("#visitor-search").fill("")
         page.locator("#visitor-date-mode").select_option("yesterday")
         page.locator("#visitor-apply-date").click()
-        page.wait_for_function(
-            "document.querySelector('#visitor-applied-period').innerText.includes('Yesterday (')"
-        )
+        page.wait_for_function("document.querySelector('#visitor-applied-period').innerText.includes('Yesterday (')")
         assert "Browser Inactive Visitor" in page.locator("#visitor-rows").inner_text()
         page.reload()
         page.locator("#visitor-date-mode").wait_for()
         assert page.locator("#visitor-date-mode").input_value() == "yesterday"
         page.locator("#visitor-filter-reset").click()
-        page.wait_for_function(
-            "document.querySelector('#visitor-applied-period').innerText.includes('Today (')"
-        )
+        page.wait_for_function("document.querySelector('#visitor-applied-period').innerText.includes('Today (')")
         assert "Today (" in page.locator("#visitor-applied-period").inner_text()
         assert "Browser Active Visitor" in page.locator("#visitor-rows").inner_text()
 
@@ -206,6 +203,7 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         manual_dialog = page.get_by_role("alertdialog")
         assert "Associates may exit from 22:00 site time" in manual_dialog.inner_text()
         assert "visitors from 20:00 site time" in manual_dialog.inner_text()
+        assert manual_dialog.get_by_role("table", name="People currently inside").is_visible()
         manual_input = manual_dialog.get_by_label("Current Associate ID, Associate No., Visitor ID, or QR credential")
         manual_input.fill("WFQ-UNKNOWN-MANUAL")
         manual_dialog.get_by_role("button", name="Process Exit").click()
@@ -213,25 +211,31 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
             "document.querySelector('[role=alertdialog] [role=alert]').innerText.includes('No current associate')"
         )
         assert manual_input.input_value() == "WFQ-UNKNOWN-MANUAL"
-        manual_dialog.get_by_role("button", name="Cancel").click()
+        manual_dialog.get_by_role("button", name="Close").click()
 
-        page.route("**/api/gate/manual-exit", lambda route: route.fulfill(
-            status=200,
-            content_type="application/json",
-            body='{"accepted":true,"event_type":"EXIT","reason":"MANUAL_EXIT_ACCEPTED",'
-                 '"message":"Manual exit processed for Browser Newest (associate).",'
-                 '"person":{"person_type":"ASSOCIATE","person_id":"E2E-ASSOCIATE-ACTIVE",'
-                 '"name":"Browser Newest","status":"Active"},"entry_time":null,"transaction_id":999}',
-        ))
+        page.route(
+            "**/api/gate/manual-exit",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body='{"accepted":true,"event_type":"EXIT","reason":"MANUAL_EXIT_ACCEPTED",'
+                '"message":"Manual exit processed for Browser Newest (associate).",'
+                '"person":{"person_type":"ASSOCIATE","person_id":"E2E-ASSOCIATE-ACTIVE",'
+                '"name":"Browser Newest","status":"Active"},"entry_time":null,"transaction_id":999}',
+            ),
+        )
         page.get_by_role("button", name="Manual Exit").click()
         successful_dialog = page.get_by_role("alertdialog")
         successful_dialog.get_by_label("Current Associate ID, Associate No., Visitor ID, or QR credential").fill(
             "WF-A-9001"
         )
-        with page.expect_response(lambda response: response.url.endswith("/api/summary")), \
-             page.expect_response(lambda response: "/api/gate/transactions?today_only=1" in response.url):
+        with (
+            page.expect_response(lambda response: "/api/gate/transactions?today_only=1" in response.url),
+            page.expect_response(lambda response: response.url.endswith("/api/gate/inside")),
+        ):
             successful_dialog.get_by_role("button", name="Process Exit").click()
-        successful_dialog.wait_for(state="detached")
+        assert "Manual exit processed" in successful_dialog.get_by_role("alert").inner_text()
+        successful_dialog.get_by_role("button", name="Close").click()
         assert "Exit Accepted" in page.locator("#gate-result").inner_text()
 
         page.locator('[data-page="canteen"]').click()
@@ -322,17 +326,21 @@ def test_transaction_date_filter_modes_persist_validate_and_reset(browser_server
         page_errors = []
         api_requests = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))
-        page.on("request", lambda request: api_requests.append(request.url) if "/api/gate/transactions?" in request.url else None)
+        page.on(
+            "request",
+            lambda request: api_requests.append(request.url) if "/api/gate/transactions?" in request.url else None,
+        )
         page.add_init_script(
-            "sessionStorage.setItem('wf-gate-transaction-filters', "
-            "JSON.stringify({'gate-date-mode':'yesterday'}));"
+            "sessionStorage.setItem('wf-gate-transaction-filters', JSON.stringify({'gate-date-mode':'yesterday'}));"
         )
         page.goto(browser_server)
         page.locator("#login-username").fill("browser-admin")
         page.locator("#login-password").fill("Browser-Only-Password-123!")
         page.locator("#login-submit").click()
 
-        with page.expect_request(lambda request: "/api/gate/transactions?" in request.url and "date_mode=today" in request.url):
+        with page.expect_request(
+            lambda request: "/api/gate/transactions?" in request.url and "date_mode=today" in request.url
+        ):
             page.locator('.navitem[data-page="gate-history"]').click()
         page.locator("#gate-date-mode").wait_for()
         assert page.locator("#gate-date-mode").input_value() == "today"
@@ -347,8 +355,13 @@ def test_transaction_date_filter_modes_persist_validate_and_reset(browser_server
         page.get_by_text("Applied period: 2024-02-01 – 2024-02-29").wait_for()
         page.locator("#gate-person-search").fill("GATE-TEST")
         page.wait_for_timeout(400)
-        assert any("date_mode=custom_range" in url and "start_date=2024-02-01" in url and
-                   "end_date=2024-02-29" in url and "person_id=GATE-TEST" in url for url in api_requests)
+        assert any(
+            "date_mode=custom_range" in url
+            and "start_date=2024-02-01" in url
+            and "end_date=2024-02-29" in url
+            and "person_id=GATE-TEST" in url
+            for url in api_requests
+        )
         page.reload()
         page.locator("#gate-date-mode").wait_for()
         assert page.locator("#gate-date-mode").input_value() == "custom_range"
