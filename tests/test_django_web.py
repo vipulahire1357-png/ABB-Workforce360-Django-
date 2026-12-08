@@ -438,6 +438,266 @@ class DjangoWebAdapterTests(SimpleTestCase):
         with dbmod.SessionLocal() as db:
             self.assertEqual(db.query(GateTransaction).filter_by(validation_result="REJECTED").count(),2)
 
+    def test_manual_exit_resolves_associate_id_associate_no_secure_qr_and_history_aliases(self):
+        from backend.services.identity import issue_associate_qr_token
+
+        current_id = self.add_associate()
+        now = now_local().replace(hour=22, minute=0, second=0, microsecond=0)
+        retired_id = "WFQ-RETIRED-MANUAL-1"
+        secure_id = "WFQ-MANUAL-SECURE-2"
+        with dbmod.SessionLocal() as db:
+            associate = db.query(Associate).filter_by(associate_id=current_id).one()
+            associate_pk = associate.id
+            db.add(AssociateQrCredentialEvent(
+                associate_id=associate.id, action="REPLACED", credential_version=2,
+                previous_associate_id=retired_id, new_associate_id=current_id,
+            ))
+            old_entry = GateTransaction(
+                event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
+                person_id=retired_id, person_type="ASSOCIATE", event_type="ENTRY",
+                qr_code_scanned=retired_id, validation_result="ACCEPTED",
+            )
+            secure_associate = Associate(
+                associate_no="WF-A-MANUAL-2", associate_id=secure_id, name="Secure Associate",
+                contractor_name="Test Contractor", joining_date=now.date(), contact_no="9876543212",
+                emergency_contact="9876543213", aadhaar_last4="9013", photo_path="missing.jpg",
+                status="Active", qr_credential_status="ACTIVE",
+            )
+            token, token_hash, encrypted = issue_associate_qr_token(1)
+            secure_associate.qr_token_hash = token_hash
+            secure_associate.qr_token_encrypted = encrypted
+            secure_associate.qr_credential_version = 1
+            db.add_all([old_entry, secure_associate])
+            db.flush()
+            db.add(GateTransaction(
+                event_date=now.date(), scan_timestamp=now - timedelta(hours=2),
+                person_id=secure_id, person_type="ASSOCIATE", event_type="ENTRY",
+                qr_code_scanned=secure_id, validation_result="ACCEPTED",
+            ))
+            db.commit()
+
+        self.login("gate-user", "gate-password-long")
+        csrf = self.client.cookies["csrftoken"].value
+        endpoint = "/api/gate/manual-exit"
+        with patch("backend.services.gate.now_local", return_value=now - timedelta(seconds=1)):
+            early = self.client.post(endpoint, data=json.dumps({"identity": " wf-a-1 "}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertFalse(early.json()["accepted"])
+        self.assertEqual(early.json()["reason"], "MANUAL_EXIT_NOT_AVAILABLE")
+        self.assertIn("22:00", early.json()["message"])
+
+        with patch("backend.services.gate.now_local", return_value=now):
+            by_number = self.client.post(endpoint, data=json.dumps({"identity": "  wf-a-1\n"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            repeated = self.client.post(endpoint, data=json.dumps({"identity": current_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            retired = self.client.post(endpoint, data=json.dumps({"identity": retired_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            by_secure_qr = self.client.post(endpoint, data=json.dumps({"identity": f" {token.lower()}\n"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+
+        self.assertTrue(by_number.json()["accepted"], by_number.content)
+        self.assertEqual(by_number.json()["event_type"], "EXIT")
+        self.assertEqual(by_number.json()["person"]["associate_no"], "WF-A-1")
+        self.assertEqual(by_number.json()["message"], "Manual exit processed for Test Associate (associate).")
+        self.assertFalse(repeated.json()["accepted"])
+        self.assertEqual(repeated.json()["reason"], "ALREADY_EXITED")
+        self.assertEqual(retired.json()["reason"], "RETIRED_ASSOCIATE_ID")
+        self.assertTrue(by_secure_qr.json()["accepted"], by_secure_qr.content)
+
+        with dbmod.SessionLocal() as db:
+            exits = db.query(GateTransaction).filter_by(event_type="EXIT", validation_result="ACCEPTED").all()
+            self.assertEqual(len(exits), 2)
+            self.assertTrue(all(row.remark == "Manual Exit" for row in exits))
+            self.assertNotIn(token, " ".join(row.qr_code_scanned for row in exits))
+            self.assertTrue(all(row.scan_timestamp.replace(tzinfo=now.tzinfo) == now for row in exits))
+            self.assertEqual(db.query(Associate).filter_by(id=associate_pk).one().associate_id, current_id)
+
+        current_history = self.client.get(f"/api/gate/transactions?person_id={current_id}&event_date={now.date()}")
+        self.assertTrue(any(row["person_id"] == retired_id for row in current_history.json()["items"]))
+        manual_exits = [row for row in current_history.json()["items"] if row["remark"] == "Manual Exit"]
+        self.assertTrue(manual_exits)
+        summary = self.client.get("/api/summary").json()
+        self.assertEqual(summary["associates_on_site"], 0)
+
+    def test_manual_exit_visitor_identifier_cutoff_and_eligible_state(self):
+        now = now_local().replace(hour=20, minute=0, second=0, microsecond=0)
+        visitor_id = "VIS-MANUAL-1"
+        with dbmod.SessionLocal() as db:
+            db.add(Visitor(
+                visitor_no="WF-V-MANUAL-1", visitor_id=visitor_id, name="Manual Visitor",
+                company_name="Example", location="Site", host="Host", purpose="Visit",
+                contact_no="9876543220", aadhaar_last4="9020",
+                registration_timestamp=now - timedelta(hours=2),
+                expiration_timestamp=now + timedelta(hours=3), status="Active",
+            ))
+            db.add(GateTransaction(
+                event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
+                person_id=visitor_id, person_type="VISITOR", event_type="ENTRY",
+                qr_code_scanned=visitor_id, validation_result="ACCEPTED",
+            ))
+            db.commit()
+        self.login("gate-user", "gate-password-long")
+        csrf = self.client.cookies["csrftoken"].value
+        endpoint = "/api/gate/manual-exit"
+        with patch("backend.services.gate.now_local", return_value=now - timedelta(seconds=1)):
+            early = self.client.post(endpoint, data=json.dumps({"qr_code": f" {visitor_id.lower()} "}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertFalse(early.json()["accepted"])
+        self.assertEqual(early.json()["reason"], "MANUAL_EXIT_NOT_AVAILABLE")
+        self.assertIn("20:00", early.json()["message"])
+
+        with patch("backend.services.gate.now_local", return_value=now):
+            allowed = self.client.post(endpoint, data=json.dumps({"identity": f" {visitor_id.lower()} "}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            duplicate = self.client.post(endpoint, data=json.dumps({"identity": visitor_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertTrue(allowed.json()["accepted"], allowed.content)
+        self.assertEqual(allowed.json()["person"]["person_type"], "VISITOR")
+        self.assertFalse(duplicate.json()["accepted"])
+        self.assertEqual(duplicate.json()["reason"], "ALREADY_EXITED")
+        with dbmod.SessionLocal() as db:
+            exit_rows = db.query(GateTransaction).filter_by(
+                person_id=visitor_id, event_type="EXIT", validation_result="ACCEPTED"
+            ).all()
+            self.assertEqual(len(exit_rows), 1)
+            self.assertEqual(exit_rows[0].remark, "Manual Exit")
+        self.assertEqual(self.client.get("/api/summary").json()["visitors_on_site"], 0)
+
+    def test_manual_exit_rejects_invalid_inactive_and_missing_entry_states(self):
+        associate_id = self.add_associate()
+        now = now_local().replace(hour=22, minute=0, second=0, microsecond=0)
+        yesterday = now.date() - timedelta(days=1)
+        with dbmod.SessionLocal() as db:
+            associate = db.query(Associate).filter_by(associate_id=associate_id).one()
+            associate.status = "Inactive"
+            no_entry_associate = Associate(
+                associate_no="WF-A-NO-ENTRY", associate_id="WFQ-NO-ENTRY-TODAY", name="No Entry Associate",
+                contractor_name="Test Contractor", joining_date=now.date(), contact_no="9876543214",
+                emergency_contact="9876543215", aadhaar_last4="9014", photo_path="missing.jpg", status="Active",
+            )
+            db.add(no_entry_associate)
+            db.add_all([
+                GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
+                    person_id=associate_id, person_type="ASSOCIATE", event_type="ENTRY",
+                    qr_code_scanned=associate_id, validation_result="ACCEPTED"),
+                GateTransaction(event_date=yesterday, scan_timestamp=now - timedelta(days=1),
+                    person_id="WFQ-NO-ENTRY-TODAY", person_type="ASSOCIATE", event_type="ENTRY",
+                    qr_code_scanned="WFQ-NO-ENTRY-TODAY", validation_result="ACCEPTED"),
+                GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(minutes=30),
+                    person_id="WFQ-NO-ENTRY-TODAY", person_type="ASSOCIATE", event_type="ENTRY",
+                    qr_code_scanned="WFQ-NO-ENTRY-TODAY", validation_result="REJECTED"),
+            ])
+            db.add(Visitor(
+                visitor_no="WF-V-INACTIVE-MANUAL", visitor_id="VIS-INACTIVE-MANUAL", name="Inactive Visitor",
+                company_name="Example", location="Site", host="Host", purpose="Visit", contact_no="9876543221",
+                aadhaar_last4="9021", registration_timestamp=now - timedelta(hours=2),
+                expiration_timestamp=now + timedelta(hours=2), status="Inactive",
+            ))
+            db.add(GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
+                person_id="VIS-INACTIVE-MANUAL", person_type="VISITOR", event_type="ENTRY",
+                qr_code_scanned="VIS-INACTIVE-MANUAL", validation_result="ACCEPTED"))
+            db.commit()
+        self.login("gate-user", "gate-password-long")
+        csrf = self.client.cookies["csrftoken"].value
+        endpoint = "/api/gate/manual-exit"
+        with patch("backend.services.gate.now_local", return_value=now):
+            inactive = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            inactive_visitor = self.client.post(endpoint, data=json.dumps({"identity": "VIS-INACTIVE-MANUAL"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            no_entry = self.client.post(endpoint, data=json.dumps({"identity": "WFQ-NO-ENTRY-TODAY"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            invalid = self.client.post(endpoint, data=json.dumps({"identity": "WFQ-NOT-A-PERSON"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+            invalid_qr = self.client.post(endpoint, data=json.dumps({"identity": f"WFQR1-{'A' * 64}"}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(inactive.json()["reason"], "ASSOCIATE_INACTIVE")
+        self.assertEqual(inactive_visitor.json()["reason"], "VISITOR_INACTIVE")
+        self.assertEqual(no_entry.json()["reason"], "NO_ENTRY_TODAY")
+        self.assertEqual(invalid.json()["reason"], "INVALID_ID")
+        self.assertEqual(invalid_qr.json()["reason"], "INVALID_ID")
+        malformed = self.client.post(endpoint, data=json.dumps([]), content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(malformed.status_code, 422)
+        self.assertEqual(self.client.get(endpoint).status_code, 405)
+        with patch("webapp.views.gate_service.process_manual_exit", side_effect=RuntimeError("database details")):
+            failed = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
+                content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(failed.status_code, 409)
+        self.assertNotIn("database details", failed.content.decode())
+        with dbmod.SessionLocal() as db:
+            self.assertEqual(db.query(GateTransaction).filter_by(
+                event_type="EXIT", validation_result="ACCEPTED"
+            ).count(), 0)
+        self.login("canteen-user", "canteen-password-long")
+        unauthorized = self.client.post(endpoint, data=json.dumps({"identity": associate_id}),
+            content_type="application/json", HTTP_X_CSRFTOKEN=self.client.cookies["csrftoken"].value)
+        self.assertEqual(unauthorized.status_code, 403)
+
+    def test_concurrent_manual_exit_requests_create_exactly_one_exit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Barrier
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        now = now_local().replace(hour=22, minute=0, second=0, microsecond=0)
+        with TemporaryDirectory() as folder:
+            engine = create_engine(f"sqlite:///{Path(folder, 'manual-exit-race.sqlite3').as_posix()}",
+                connect_args={"check_same_thread": False, "timeout": 30})
+            Base.metadata.create_all(engine)
+            old_engine = dbmod.engine
+            dbmod.engine = engine
+            dbmod.SessionLocal.configure(bind=engine)
+            factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+            with factory() as db:
+                admin = Admin(username="manual-race-gate", password_hash="unused", role="GATE")
+                db.add(admin)
+                associate = Associate(associate_no="WF-A-MANUAL-RACE", associate_id="WFQ-MANUAL-RACE",
+                    name="Concurrent Manual Exit", contractor_name="Test", joining_date=now.date(),
+                    contact_no="9876500091", emergency_contact="9876500092", aadhaar_last4="0091",
+                    photo_path="missing.jpg", status="Active")
+                db.add(associate)
+                db.flush()
+                admin_id = admin.id
+                db.add(GateTransaction(event_date=now.date(), scan_timestamp=now - timedelta(hours=1),
+                    person_id=associate.associate_id, person_type="ASSOCIATE", event_type="ENTRY",
+                    qr_code_scanned=associate.associate_id, validation_result="ACCEPTED"))
+                db.commit()
+
+            barrier = Barrier(2)
+
+            def process_once():
+                client = Client(enforce_csrf_checks=False)
+                session = client.session
+                session["operator"] = {"id": admin_id, "username": "manual-race-gate", "role": "GATE"}
+                session.save()
+                client.cookies["sessionid"] = session.session_key
+                barrier.wait()
+                response = client.post("/api/gate/manual-exit",
+                    data=json.dumps({"identity": "WFQ-MANUAL-RACE"}), content_type="application/json")
+                return response.status_code, response.json()
+
+            try:
+                with patch("backend.services.gate.now_local", return_value=now):
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        results = list(pool.map(lambda _: process_once(), range(2)))
+                self.assertEqual([status for status, _ in results], [200, 200])
+                self.assertEqual(sorted(body["accepted"] for _, body in results), [False, True])
+                self.assertEqual(
+                    sum(body["reason"] == "ALREADY_EXITED" for _, body in results), 1
+                )
+                with factory() as db:
+                    self.assertEqual(db.query(GateTransaction).filter_by(
+                        event_type="EXIT", validation_result="ACCEPTED", remark="Manual Exit"
+                    ).count(), 1)
+            finally:
+                engine.dispose()
+                dbmod.engine = old_engine
+                dbmod.SessionLocal.configure(bind=old_engine)
+
     def test_concurrent_gate_scans_are_serialized_by_sqlite(self):
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path

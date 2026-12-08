@@ -810,17 +810,38 @@ def gate_scan(request):
 @roles("ADMIN", "GATE")
 def manual_exit(request):
     """Process a manual exit request."""
-    body = parse_body(request) or {}
-    qr_code = str(body.get("qr_code", "")).strip()
-    if not qr_code or len(qr_code) > 120:
-        return api_error("Invalid QR code", 422)
+    body = parse_body(request)
+    if not isinstance(body, dict):
+        return api_error("Invalid manual exit request", 422)
+    identity = body.get("identity", body.get("qr_code"))
+    if not isinstance(identity, str):
+        return api_error("Enter an Associate ID, Associate No., Visitor ID, or QR credential", 422)
+    identity = identity.strip()
+    if not identity or len(identity) > 120:
+        return api_error("Enter a valid Associate ID, Associate No., Visitor ID, or QR credential", 422)
     db = database()
     try:
         db.execute(__import__("sqlalchemy").text("BEGIN IMMEDIATE"))
-        result = gate_service.process_manual_exit(db, qr_code, request.operator["id"])
+        result = gate_service.process_manual_exit(db, identity, request.operator["id"])
         db.commit()
+        if result.accepted:
+            message = f"Manual exit processed for {result.person['name']} ({result.person['person_type'].lower()})."
+        elif result.reason == "MANUAL_EXIT_NOT_AVAILABLE" and result.person:
+            cutoff = "22:00" if result.person["person_type"] == "ASSOCIATE" else "20:00"
+            message = f"Manual exit is available from {cutoff} site time for this person type."
+        else:
+            message = {
+                "INVALID_ID": "No current associate or visitor matches that identifier.",
+                "AMBIGUOUS_ID": "That identifier matches more than one record. Use a unique current ID or QR credential.",
+                "RETIRED_ASSOCIATE_ID": "That Associate ID has been retired. Use the current Associate ID or Associate No.",
+                "ASSOCIATE_INACTIVE": "This associate is inactive and cannot be processed for manual exit.",
+                "VISITOR_INACTIVE": "This visitor is inactive and cannot be processed for manual exit.",
+                "NO_ENTRY_TODAY": "No accepted gate entry was found for this person today.",
+                "ALREADY_EXITED": "An accepted exit is already recorded for this person today.",
+            }.get(result.reason, "Manual exit was not permitted.")
         return JsonResponse({"accepted": result.accepted, "event_type": result.event_type, "reason": result.reason,
-            "person": result.person, "entry_time": result.entry_time, "remaining_seconds": result.remaining_seconds,
+            "message": message, "person": result.person, "entry_time": result.entry_time,
+            "remaining_seconds": result.remaining_seconds,
             "transaction_id": result.transaction_id})
     except Exception as exc:
         db.rollback()

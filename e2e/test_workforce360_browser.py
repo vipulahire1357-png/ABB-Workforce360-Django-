@@ -202,6 +202,38 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         page.locator("#gate-result").wait_for(state="visible")
         assert "Entry Accepted" in page.locator("#gate-result").inner_text()
 
+        page.get_by_role("button", name="Manual Exit").click()
+        manual_dialog = page.get_by_role("alertdialog")
+        assert "Associates may exit from 22:00 site time" in manual_dialog.inner_text()
+        assert "visitors from 20:00 site time" in manual_dialog.inner_text()
+        manual_input = manual_dialog.get_by_label("Current Associate ID, Associate No., Visitor ID, or QR credential")
+        manual_input.fill("WFQ-UNKNOWN-MANUAL")
+        manual_dialog.get_by_role("button", name="Process Exit").click()
+        page.wait_for_function(
+            "document.querySelector('[role=alertdialog] [role=alert]').innerText.includes('No current associate')"
+        )
+        assert manual_input.input_value() == "WFQ-UNKNOWN-MANUAL"
+        manual_dialog.get_by_role("button", name="Cancel").click()
+
+        page.route("**/api/gate/manual-exit", lambda route: route.fulfill(
+            status=200,
+            content_type="application/json",
+            body='{"accepted":true,"event_type":"EXIT","reason":"MANUAL_EXIT_ACCEPTED",'
+                 '"message":"Manual exit processed for Browser Newest (associate).",'
+                 '"person":{"person_type":"ASSOCIATE","person_id":"E2E-ASSOCIATE-ACTIVE",'
+                 '"name":"Browser Newest","status":"Active"},"entry_time":null,"transaction_id":999}',
+        ))
+        page.get_by_role("button", name="Manual Exit").click()
+        successful_dialog = page.get_by_role("alertdialog")
+        successful_dialog.get_by_label("Current Associate ID, Associate No., Visitor ID, or QR credential").fill(
+            "WF-A-9001"
+        )
+        with page.expect_response(lambda response: response.url.endswith("/api/summary")), \
+             page.expect_response(lambda response: "/api/gate/transactions?today_only=1" in response.url):
+            successful_dialog.get_by_role("button", name="Process Exit").click()
+        successful_dialog.wait_for(state="detached")
+        assert "Exit Accepted" in page.locator("#gate-result").inner_text()
+
         page.locator('[data-page="canteen"]').click()
         page.locator('#canteen-form input[name="qr_code"]').evaluate('input => input.value = "E2E-ASSOCIATE-ACTIVE"')
         page.locator("#canteen-form").evaluate(

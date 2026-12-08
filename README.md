@@ -200,7 +200,7 @@ All paths are relative to the local server root. Protected routes require an aut
 | `GET /api/associates/{id}/id-card` | Associate ID card containing personal information | `ADMIN` |
 | `POST /api/associates/{id}/qr-credential` | Replace current Associate ID and QR credential | `ADMIN` |
 | `POST /api/gate/scan`, `GET /api/gate/transactions`, `GET /api/gate/report` | Gate scans and reports | `ADMIN`, `GATE` |
-| `POST /api/gate/manual-exit` | Manual exit (time-restricted) | `ADMIN`, `GATE` |
+| `POST /api/gate/manual-exit` | Manual exit by current Associate ID, Associate No., Visitor ID, or active QR; from 22:00 for associates and 20:00 for visitors in site time | `ADMIN`, `GATE` |
 | `GET/POST /api/visitors`, `GET /api/visitors/{id}` | Visitor registration and lookup | `ADMIN`, `GATE` |
 | `GET /api/visitors/{id}/photo`, `GET /api/visitors/{id}/id-card` | Visitor photo or PDF pass | `ADMIN`, `GATE` |
 | `POST /api/canteen/scan`, `GET /api/canteen/transactions`, `GET /api/canteen/report` | Canteen scans and reports | `ADMIN`, `CANTEEN` |

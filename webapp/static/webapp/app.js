@@ -839,30 +839,104 @@
   $("#canteen-meal-filter")?.addEventListener("change", loadCanteenTransactions);
 
   /* ---- Manual Exit Button ---- */
-  $("#manual-exit-btn")?.addEventListener("click", () => {
-    promptAction(
-      "Manual Exit",
-      "Enter the Associate or Visitor ID for manual exit. Associates: after 22:00 IST. Visitors: after 20:00 IST.",
-      "Person ID (QR code value)",
-      "Process Exit",
-      async (qrCode) => {
-        try {
-          const result = await api("/api/gate/manual-exit", {
-            method: "POST",
-            body: JSON.stringify({ qr_code: qrCode }),
-          });
-          if (result.accepted) {
-            notice(`Manual exit processed for ${result.person?.name || qrCode}.`);
-          } else {
-            notice(`Manual exit rejected: ${result.reason}`, true);
-          }
-          renderGateResult(result);
-          beep(result.accepted);
-          await loadGateRecent();
-        } catch (e) { notice(e.message, true); }
+  function openManualExitDialog() {
+    const overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    const dialog = document.createElement("div");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-modal", "true");
+    const heading = document.createElement("h3");
+    heading.textContent = "Manual Exit";
+    const description = document.createElement("p");
+    description.textContent = "Enter or scan the person's current Associate ID, Associate No., Visitor ID, or QR credential. Associates may exit from 22:00 site time; visitors from 20:00 site time.";
+    const group = document.createElement("div");
+    group.className = "form-group";
+    group.style.margin = "12px 0";
+    const label = document.createElement("label");
+    label.className = "form-label";
+    label.textContent = "Current identity";
+    const input = document.createElement("input");
+    input.className = "form-input";
+    input.type = "text";
+    input.autocomplete = "off";
+    input.autocapitalize = "characters";
+    input.placeholder = "WFQ-… / WF-A-… / VIS-… / WFQR…";
+    input.setAttribute("aria-label", "Current Associate ID, Associate No., Visitor ID, or QR credential");
+    label.append(input);
+    group.append(label);
+    const feedback = document.createElement("div");
+    feedback.className = "transaction-filter-error";
+    feedback.setAttribute("role", "alert");
+    feedback.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "confirm-actions";
+    const cancel = mkButton("Cancel", "btn btn-secondary", () => overlay.remove());
+    const submit = mkButton("Process Exit", "btn btn-primary", process);
+    actions.append(cancel, submit);
+    dialog.append(heading, description, group, feedback, actions);
+    overlay.append(dialog);
+    document.body.append(overlay);
+    input.focus();
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submit.click();
       }
-    );
-  });
+    });
+
+    async function process() {
+      const identity = input.value.trim();
+      if (!identity) {
+        feedback.textContent = "Enter or scan a current identity to continue.";
+        feedback.hidden = false;
+        input.focus();
+        return;
+      }
+      feedback.hidden = true;
+      const originalLabel = "Process Exit";
+      submit.disabled = true;
+      cancel.disabled = true;
+      input.disabled = true;
+      btnLoad(submit, true);
+      submit.textContent = "Processing…";
+      try {
+        const result = await api("/api/gate/manual-exit", {
+          method: "POST",
+          body: JSON.stringify({ identity }),
+        });
+        renderGateResult(result);
+        beep(result.accepted);
+        const personLabel = result.person
+          ? `${result.person.name} (${String(result.person.person_type).toLowerCase()}) — `
+          : "";
+        const message = `${personLabel}${result.message || result.reason}`;
+        if (result.accepted) {
+          overlay.remove();
+          notice(message);
+          await Promise.all([loadGateRecent(), loadDashboard()]);
+        } else {
+          feedback.textContent = message;
+          feedback.hidden = false;
+          notice(message, true);
+        }
+      } catch (error) {
+        feedback.textContent = error.message || "Manual exit could not be completed.";
+        feedback.hidden = false;
+        notice(feedback.textContent, true);
+      } finally {
+        if (overlay.isConnected) {
+          submit.disabled = false;
+          cancel.disabled = false;
+          input.disabled = false;
+          btnLoad(submit, false);
+          submit.textContent = originalLabel;
+        }
+      }
+    }
+  }
+
+  $("#manual-exit-btn")?.addEventListener("click", openManualExitDialog);
 
   /* ---- Pagination builder ---- */
   function renderPagination(target, page, total, size, change) {
