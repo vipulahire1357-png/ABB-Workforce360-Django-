@@ -635,6 +635,7 @@
   const breadcrumbs = {
     dashboard: "Workforce360 · Overview",
     associates: "Workforce360 · Associate Records",
+    attendance: "Workforce360 · Attendance Overview",
     "gate-scanner": "Workforce360 · Gate Scanner",
     visitors: "Workforce360 · Visitor Management",
     "gate-history": "Workforce360 · Gate Audit",

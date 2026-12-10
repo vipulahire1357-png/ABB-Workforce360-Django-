@@ -160,6 +160,9 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
         page.locator("#login-username").fill("browser-admin")
         page.locator("#login-password").fill("Browser-Only-Password-123!")
         page.locator("#login-submit").click()
+        associate_group = page.locator('[data-nav-group="associate-management"] .nav-group-toggle')
+        assert associate_group.get_attribute("aria-expanded") == "false"
+        associate_group.click()
         page.locator('[data-page="associates"]').wait_for()
 
         page.locator('[data-page="associates"]').click()
@@ -267,6 +270,48 @@ def test_admin_search_visitor_defaults_and_role_navigation(browser_server):
             assert page.locator(f'.navitem[data-page="{hidden_page}"]').count() == 0
             page.locator("#logout").click()
             page.locator("#login-form").wait_for()
+        browser.close()
+
+
+def test_attendance_overview_navigation_periods_export_and_restore(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page_errors = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.goto(browser_server)
+        page.locator("#login-username").fill("browser-admin")
+        page.locator("#login-password").fill("Browser-Only-Password-123!")
+        page.locator("#login-submit").click()
+
+        associate_group = page.locator('[data-nav-group="associate-management"] .nav-group-toggle')
+        assert associate_group.get_attribute("aria-expanded") == "false"
+        associate_group.click()
+        page.locator('[data-page="attendance"]').click()
+        page.locator("#att-chart svg").wait_for()
+        assert page.locator("#header-breadcrumb").text_content().strip() == "Workforce360 · Attendance Overview"
+        assert "Provisional rate" in page.locator(".att-footer-text").text_content()
+        assert "not an ABB policy" in page.locator(".att-footer-text").text_content()
+        assert "No Entry Recorded" in page.locator(".att-legend").text_content()
+        assert "Absent/No Entry" not in page.locator(".att-legend").text_content()
+
+        with page.expect_response(lambda response: "/api/attendance/overview?period=month" in response.url):
+            page.locator('[data-att-period="month"]').first.click()
+        page.locator("#att-chart svg").wait_for()
+        assert page.locator('[data-att-period="month"]').first.get_attribute("aria-pressed") == "true"
+
+        with page.expect_download() as download_info:
+            page.locator("#att-export").click()
+        assert download_info.value.suggested_filename.startswith("attendance-table-month-")
+
+        page.reload()
+        page.locator("#page-attendance").wait_for(state="visible")
+        assert page.locator("#header-breadcrumb").text_content().strip() == "Workforce360 · Attendance Overview"
+        assert (
+            page.locator('[data-nav-group="associate-management"] .nav-group-toggle').get_attribute("aria-expanded")
+            == "true"
+        )
+        assert page_errors == []
         browser.close()
 
 
@@ -418,6 +463,7 @@ def test_dashboard_daily_activity_cards_and_date(browser_server):
         assert page.get_by_text("Gate Entries", exact=True).count() == 0
         assert page.get_by_text("Gate Exits", exact=True).count() == 0
 
+        page.locator('[data-nav-group="associate-management"] .nav-group-toggle').click()
         page.locator('.navitem[data-page="associates"]').click()
         replace_button = page.get_by_role("button", name="Replace ID & QR").first
         replace_button.wait_for()

@@ -8,6 +8,7 @@
   <meta name="description" content="Workforce360 workforce management, gate operations, and canteen services.">
   <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
   <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261208-1">
+  <link rel="stylesheet" href="{% static 'webapp/attendance.css' %}?v=20261210-1">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
 <body>
@@ -38,10 +39,7 @@
       <svg viewBox="0 0 20 20" fill="currentColor"><path d="M3 4a1 1 0 011-1h12a1 1 0 011 1v2a1 1 0 01-1 1H4a1 1 0 01-1-1V4zm0 6a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1v-6zm10 0a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/></svg>
       <span class="nav-text">Dashboard</span>
     </button>
-    <button class="navitem" data-page="associates">
-      <svg viewBox="0 0 20 20" fill="currentColor"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zm8 0a3 3 0 11-6 0 3 3 0 016 0zm-4.07 11c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>
-      <span class="nav-text">Associate Management</span>
-    </button>
+    {% include "webapp/partials/sidebar_associate_group.html" %}
     {% endif %}
 
     {% if operator.role == 'ADMIN' or operator.role == 'GATE' %}
@@ -260,6 +258,8 @@
           <div class="pagination" id="associate-page"></div>
         </div>
       </section>
+
+      {% if operator.role == 'ADMIN' %}{% include "webapp/partials/attendance_overview.html" %}{% endif %}
 
       <section class="page" id="page-gate-scanner" hidden>
         <div class="page-header">
@@ -673,5 +673,7 @@
 </div><!-- /shell -->
 
 <script src="{% static 'webapp/app.js' %}?v=20261208-system-exit-1" defer></script>
+<script src="{% static 'webapp/nav-groups.js' %}?v=20261210-1" defer></script>
+<script src="{% static 'webapp/attendance.js' %}?v=20261210-1" defer></script>
 </body>
 </html>

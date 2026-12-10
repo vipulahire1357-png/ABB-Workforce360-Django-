@@ -1,0 +1,142 @@
+{# Attendance Overview — Associate Management sub-page. Included from webapp/index.html inside the ADMIN block. #}
+<section class="page att-page" id="page-attendance" hidden aria-labelledby="att-title">
+  <div class="att-header">
+    <div class="att-header-main">
+      <span class="att-header-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 9.5h18"/><circle cx="16" cy="16" r="3.2"/><path d="M16 14.6v1.6l1 .8"/></svg>
+      </span>
+      <div>
+        <div class="eyebrow">Workforce360 · Associate Management</div>
+        <h1 class="page-title" id="att-title">Attendance Overview</h1>
+        <p class="page-subtitle">Track and analyze associate attendance across different time periods</p>
+      </div>
+    </div>
+    <div class="att-header-controls">
+      <div class="att-segmented" role="group" aria-label="Attendance period" data-att-period-group>
+        <button type="button" data-att-period="week" aria-pressed="true">Week</button>
+        <button type="button" data-att-period="month" aria-pressed="false">Month</button>
+        <button type="button" data-att-period="year" aria-pressed="false">Year</button>
+      </div>
+      <div class="att-range" role="group" aria-label="Date range">
+        <button type="button" class="att-range-btn" id="att-prev" aria-label="Previous period">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M12.7 5.3a1 1 0 010 1.4L9.4 10l3.3 3.3a1 1 0 01-1.4 1.4l-4-4a1 1 0 010-1.4l4-4a1 1 0 011.4 0z" clip-rule="evenodd"/></svg>
+        </button>
+        <label class="att-range-label" for="att-date-picker" title="Choose a date">
+          <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clip-rule="evenodd"/></svg>
+          <span id="att-range-text">—</span>
+          <input type="date" id="att-date-picker" class="att-date-input" aria-label="Jump to date">
+        </label>
+        <button type="button" class="att-range-btn" id="att-next" aria-label="Next period">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.3 14.7a1 1 0 010-1.4l3.3-3.3-3.3-3.3a1 1 0 011.4-1.4l4 4a1 1 0 010 1.4l-4 4a1 1 0 01-1.4 0z" clip-rule="evenodd"/></svg>
+        </button>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" id="att-download-report">
+        <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.3-7.7a1 1 0 011.4 0L9 10.6V3a1 1 0 112 0v7.6l1.3-1.3a1 1 0 111.4 1.4l-3 3a1 1 0 01-1.4 0l-3-3a1 1 0 010-1.4z" clip-rule="evenodd"/></svg>
+        Download Report
+      </button>
+    </div>
+  </div>
+
+  <div class="att-error" id="att-error" role="alert" hidden></div>
+
+  <div class="att-kpis">
+    <div class="att-kpi att-kpi-blue">
+      <span class="att-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 11a4 4 0 1 0-3.46-6A5.5 5.5 0 0 1 14 9a5.5 5.5 0 0 1-.62 2.53c.77-.34 1.65-.53 2.62-.53ZM8.5 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2C4.91 14 2 15.79 2 18v2h13v-2c0-2.21-2.91-4-6.5-4Zm8.3-.92c-.67-.05-1.37.02-2.04.18C16.13 14.35 17 15.6 17 17v3h5v-2c0-2.46-2.31-4.65-5.2-4.92Z"/></svg></span>
+      <div class="att-kpi-body">
+        <span class="att-kpi-label">Total Associates</span>
+        <span class="att-kpi-value" id="att-kpi-total">—</span>
+      </div>
+      <div class="att-kpi-change" id="att-kpi-total-change" aria-live="polite"></div>
+      <svg class="att-kpi-wave" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60 L0 42 C30 30 50 48 80 34 C110 20 130 36 160 18 C180 8 190 12 200 6 L200 60 Z"/></svg>
+    </div>
+    <div class="att-kpi att-kpi-green">
+      <span class="att-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5l4 4 8-9"/></svg></span>
+      <div class="att-kpi-body">
+        <span class="att-kpi-label">Attendance Rate</span>
+        <span class="att-kpi-value" id="att-kpi-rate">—</span>
+      </div>
+      <div class="att-kpi-change" id="att-kpi-rate-change" aria-live="polite"></div>
+      <svg class="att-kpi-wave" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60 L0 40 C25 46 45 28 75 32 C105 36 125 18 155 22 C175 25 190 10 200 8 L200 60 Z"/></svg>
+    </div>
+  </div>
+
+  <div class="card att-card">
+    <div class="att-card-header">
+      <h2 class="att-card-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+        Attendance Trend
+      </h2>
+      <div class="att-legend" aria-hidden="true">
+        <span><i class="att-dot att-dot-present"></i>Present</span>
+        <span><i class="att-dot att-dot-noentry"></i>No Entry Recorded</span>
+        <span><i class="att-dash"></i>Reference (≥ <span id="att-target-label">90</span>%)</span>
+      </div>
+      <div class="att-segmented att-segmented-sm" role="group" aria-label="Trend period" data-att-period-group>
+        <button type="button" data-att-period="week" aria-pressed="true">Week</button>
+        <button type="button" data-att-period="month" aria-pressed="false">Month</button>
+        <button type="button" data-att-period="year" aria-pressed="false">Year</button>
+      </div>
+    </div>
+    <div class="att-chart" id="att-chart" role="img" aria-label="Attendance trend chart">
+      <div class="att-chart-state">Loading attendance trend…</div>
+    </div>
+    <p class="att-chart-note" id="att-chart-note"></p>
+  </div>
+
+  <div class="card att-card att-table-card">
+    <div class="att-card-header att-table-header">
+      <h2 class="att-card-title">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11a4 4 0 1 0-3.46-6A5.5 5.5 0 0 1 14 9a5.5 5.5 0 0 1-.62 2.53c.77-.34 1.65-.53 2.62-.53ZM8.5 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2C4.91 14 2 15.79 2 18v2h13v-2c0-2.21-2.91-4-6.5-4Z"/></svg>
+        Associate-wise Attendance
+      </h2>
+      <div class="att-table-tools">
+        <div class="search-box">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
+          <input id="att-search" type="search" maxlength="80" placeholder="Search by name or ID…" aria-label="Search associates by name or ID">
+        </div>
+        <select class="filter-input" id="att-view" aria-label="Associate filter">
+          <option value="all">All Associates</option>
+          <option value="below_target">Below 90% reference</option>
+          <option value="perfect">100% attendance</option>
+          <option value="with_no_entry">With no-entry days</option>
+        </select>
+        <select class="filter-input" id="att-status" aria-label="Associate status">
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+          <option value="all">All statuses</option>
+        </select>
+        <select class="filter-input" id="att-contractor" aria-label="Contractor">
+          <option value="">All contractors</option>
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm" id="att-export">
+          <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.3-7.7a1 1 0 011.4 0L9 10.6V3a1 1 0 112 0v7.6l1.3-1.3a1 1 0 111.4 1.4l-3 3a1 1 0 01-1.4 0l-3-3a1 1 0 010-1.4z" clip-rule="evenodd"/></svg>
+          Export
+        </button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="att-table" aria-label="Associate-wise attendance">
+        <thead id="att-table-head"></thead>
+        <tbody id="att-table-body">
+          <tr><td class="loading-row" colspan="12"><span class="spinner"></span>Loading associates…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="att-table-legend" aria-label="Status legend">
+      <span><i class="att-status att-status-present" aria-hidden="true"></i>Present (accepted ENTRY)</span>
+      <span><i class="att-status att-status-no_entry" aria-hidden="true"></i>No Entry Recorded</span>
+      <span><i class="att-status att-status-pending" aria-hidden="true"></i>Today – no entry yet</span>
+      <span><i class="att-status att-status-not_joined" aria-hidden="true"></i>Not applicable (before joining / future / not tracked)</span>
+    </div>
+    <div class="pagination" id="att-pagination"></div>
+  </div>
+
+  <div class="att-footer">
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>
+    <span class="att-footer-text">Provisional rate: accepted ENTRY associate-days divided by calendar business dates after joining; schedules, weekly offs, holidays and leave are not available. “No Entry Recorded” is not a confirmed absence. Historical reports use current associate status. The 90% chart line is a reference, not an ABB policy.</span>
+    <span class="att-footer-updated">Last Updated: <b id="att-updated">—</b></span>
+    <button type="button" class="att-refresh" id="att-refresh" aria-label="Refresh attendance data" title="Refresh">
+      <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd"/></svg>
+    </button>
+  </div>
+</section>

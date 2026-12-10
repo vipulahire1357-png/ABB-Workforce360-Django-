@@ -1,5 +1,5 @@
 from django.urls import path
-from webapp import views
+from webapp import attendance_views, views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -9,6 +9,10 @@ urlpatterns = [
     path("api/auth/logout", views.logout_view),
     path("api/summary", views.summary),
     path("api/qr/decode", views.qr_decode),
+    # Attendance Overview (Associate Management sub-page, ADMIN only)
+    path("api/attendance/overview", attendance_views.attendance_overview, name="attendance-overview"),
+    path("api/attendance/associates", attendance_views.attendance_associates, name="attendance-associates"),
+    path("api/attendance/export", attendance_views.attendance_export, name="attendance-export"),
     # Associate endpoints (primary)
     path("api/associates", views.associates),
     path("api/associates/search", views.associate_search),
