@@ -372,3 +372,519 @@ Deployment steps
 2. Back up production data, run python -m backend.migrations.cli upgrade, then python -m backend.migrations.cli check.
 3. Plan a staged card reissue with site operators. Replacing an Associate ID and QR invalidates the old card immediately and downloads its replacement.
 4. For Aadhaar key rotation, retain the old key temporarily in WIR_AADHAAR_ENCRYPTION_KEY_PREVIOUS, run the rotation command, verify success, then remove the previous key and restart.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Task: Generate an Integration-Ready Attendance Overview Module for ABB Workforce360
+
+## 1. Role and objective
+
+Act as a senior Django full-stack engineer, UI/UX engineer, and software architect.
+
+You have **read-only access** to my GitHub repository:
+
+`https://github.com/vipulahire1357-png/ABB-Workforce360-Django-.git`
+
+Your task is to thoroughly inspect the existing project and develop a complete, self-contained implementation of a new **Attendance Overview** page.
+
+You must generate the complete required source files in a separate output folder. I will give this folder to another AI coding agent (Codex), which has full access to my local repository and will merge your implementation into the actual application.
+
+**Important:**
+- You must not modify, commit, push, or otherwise change my GitHub repository.
+- Do not generate a generic dashboard unrelated to my existing application.
+- Your implementation must follow the actual architecture, conventions, database schema, authentication, navigation, and UI patterns found in my repository.
+- Generate real, functional code, not just a visual prototype.
+
+I have attached a reference dashboard image. Treat it as the primary visual design specification.
+
+---
+
+## 2. First: Understand the existing project
+
+Before writing code, inspect the repository thoroughly.
+
+Study:
+
+1. Project directory structure.
+2. Django settings and application configuration.
+3. URL routing.
+4. Existing views and authentication decorators/middleware.
+5. Database models and services.
+6. Associate management functionality.
+7. Gate scanner and gate transaction logic.
+8. Existing Associate ID and QR credential history.
+9. Business-date and timezone implementation.
+10. Existing sidebar and navigation behaviour.
+11. CSS, JavaScript and template conventions.
+12. Existing tests and deployment requirements.
+
+Identify the exact data available for calculating attendance.
+
+Do not assume that the database contains an attendance table. Determine whether attendance must be derived from existing gate transactions.
+
+Produce a short architecture assessment before implementation.
+
+---
+
+## 3. Page location and sidebar behaviour
+
+Create Attendance Overview as a subpage under **Associate Management**.
+
+Follow the existing Workforce360 sidebar design and behaviour.
+
+Required navigation:
+
+- Dashboard
+- Associate Management
+  - Attendance Overview
+  - Existing Associate Management subpages
+- Gate Scanner
+- Visitor Management
+- Gate Transactions
+- Canteen Scanner
+- Canteen Transactions
+
+The Attendance Overview entry must:
+
+- Appear inside the existing Associate Management submenu.
+- Be displayed only when Associate Management is expanded.
+- Expand/collapse using the existing sidebar interaction pattern.
+- Highlight Attendance Overview when this page is active.
+- Not create a separate top-level Attendance Overview navigation item.
+- Preserve all existing navigation links and functionality.
+
+Do not redesign the entire application sidebar.
+
+---
+
+## 4. UI design specification
+
+Use the uploaded image as the exact visual reference.
+
+Maintain the existing Workforce360 visual identity.
+
+### A. Header
+
+Display:
+
+**Attendance Overview**
+
+Subtitle:
+
+"Track and analyze associate attendance across different time periods"
+
+Include:
+
+- Week / Month / Year selector.
+- Date range navigation.
+- Previous and next period controls.
+- Download Report button.
+
+### B. KPI cards
+
+Display exactly two KPI cards.
+
+**Card 1: Total Associates**
+- Total active Associates.
+- Percentage change compared with the previous equivalent period.
+- Comparison label, e.g. "vs last week".
+
+**Card 2: Attendance Rate**
+- Attendance percentage for the selected period.
+- Percentage-point change compared with the previous equivalent period.
+- Comparison label.
+
+Visual requirements:
+- Large metric values.
+- Blue icon and subtle blue background for Total Associates.
+- Green check icon and subtle green background for Attendance Rate.
+- Green upward indicator for positive change.
+- Red downward indicator for negative change.
+
+Calculate percentage changes correctly. Do not hardcode sample values.
+
+### C. Attendance Trend
+
+This is an important part of the page.
+
+Create a grouped bar chart with:
+
+- Blue bars: Present.
+- Orange bars: Absent / No Entry.
+- A dashed target line at 90%.
+- Attendance percentage displayed above each daily/monthly bar.
+- Present count displayed inside the blue bar.
+- Absent/No Entry count displayed above the orange bar.
+
+Include three period controls:
+
+- Week
+- Month
+- Year
+
+Expected behaviour:
+
+**Week**
+- Seven daily data points, Monday through Sunday.
+- Display actual date labels.
+
+**Month**
+- Daily attendance trend for the selected month.
+- Display appropriate date labels without overcrowding.
+
+**Year**
+- Twelve monthly data points.
+- Display January through December.
+
+The chart must update when the user changes the period or navigates to another date range.
+
+Do not use hardcoded chart data.
+
+Use a charting library only if it is already installed or compatible with the existing project. Prefer an existing charting solution. Do not introduce Node.js, React, Vite or an unnecessary frontend build system.
+
+### D. Associate-wise Attendance
+
+This table must occupy the full available content width beneath the Attendance Trend.
+
+Include:
+
+- Serial number.
+- Associate photo.
+- Associate name.
+- Associate ID.
+- Monday status.
+- Tuesday status.
+- Wednesday status.
+- Thursday status.
+- Friday status.
+- Saturday status.
+- Sunday status.
+- Attendance percentage.
+
+The day columns must contain compact visual status indicators:
+
+- Green check: Present.
+- Red cross: Absent, only when the Associate was scheduled to work and no accepted ENTRY was recorded.
+- Grey indicator: Weekly off, holiday or not scheduled.
+
+Include a clear legend beneath the table.
+
+The daily columns must automatically reflect the selected week.
+
+For monthly/yearly views, provide a sensible associate-level attendance representation without making the table excessively wide. Preserve the same overall visual style.
+
+Additional functionality:
+
+- Search by Associate name or ID.
+- Associate filter.
+- Export button.
+- Pagination if required.
+- Responsive table behaviour.
+
+Use actual Associate records and profile photos from the existing application.
+
+Do not use fictional employees or sample records in production logic.
+
+### E. Footer information
+
+Include a subtle informational footer:
+
+"Attendance data is based on accepted ENTRY transactions within the factory premises."
+
+Display the last-updated timestamp.
+
+---
+
+## 5. Attendance calculation: critical business logic
+
+Do not invent a new attendance system if existing gate transaction records already provide the necessary information.
+
+Inspect the existing gate transaction implementation and reuse its established logic.
+
+The initial attendance calculation should be based on valid, accepted Associate ENTRY transactions.
+
+Important rules:
+
+1. Count an Associate as present for a business date when a valid ENTRY transaction exists.
+2. Multiple ENTRY records for the same Associate on the same business date must count as one present day.
+3. EXIT transactions must not create additional attendance.
+4. System Exit transactions must not create additional attendance.
+5. Use the existing business-date calculation and timezone helpers.
+6. Respect the application's existing business-day boundary, including its 03:00 Asia/Kolkata boundary if confirmed in the current implementation.
+7. Handle replaced Associate IDs and QR credentials using existing credential history where necessary.
+8. Exclude visitors from Associate attendance.
+9. Exclude inactive Associates from the active Associate KPI unless the business rules explicitly require historical reporting for them.
+
+### Critical distinction: Absent versus No Entry
+
+Do not automatically classify an Associate as absent simply because there is no ENTRY transaction.
+
+First inspect whether the application has reliable information about:
+
+- Shift schedules.
+- Weekly offs.
+- Holidays.
+- Approved leave.
+- Employment start and end dates.
+
+If these records are not available, implement a safe fallback:
+
+- Green: ENTRY recorded.
+- Orange/red: No ENTRY recorded, where appropriate.
+- Grey: Not scheduled, only when supported by actual schedule information.
+
+Clearly distinguish "No Entry Recorded" from confirmed absence.
+
+Do not claim an accurate absenteeism rate without the necessary scheduling and leave data.
+
+---
+
+## 6. Backend implementation
+
+Follow the existing Django architecture.
+
+Create the necessary:
+
+- View or service functions.
+- URL patterns.
+- Query logic.
+- Data aggregation.
+- Date-range handling.
+- Permission checks.
+- Export functionality.
+
+Use efficient database queries.
+
+Requirements:
+
+- Perform attendance aggregation at database level wherever practical.
+- Avoid loading all gate transactions into Python.
+- Avoid N+1 database queries.
+- Use the existing ORM/service conventions.
+- Reuse existing models instead of duplicating data.
+- Ensure all period calculations use consistent business dates.
+- Validate date parameters on the backend.
+- Prevent unauthorized access.
+
+Inspect the existing roles before implementing permissions.
+
+Do not invent a MANAGER role. Follow the current authorization model unless a dedicated role is genuinely necessary and explicitly documented.
+
+---
+
+## 7. Frontend implementation
+
+Follow the current application stack.
+
+Use the existing:
+
+- Django templates.
+- CSS architecture.
+- JavaScript conventions.
+- Static asset structure.
+- UI components.
+
+The page must be fully functional.
+
+Do not create an independent React application.
+
+Do not introduce Node.js, Vite, TypeScript or unnecessary package dependencies.
+
+Ensure:
+
+- Period switching works.
+- Date navigation works.
+- Chart data refreshes correctly.
+- Associate search works.
+- Filters work.
+- Export works.
+- Sidebar navigation works.
+- Empty states are handled.
+- Loading and error states are handled.
+
+Maintain compatibility with the existing application.
+
+---
+
+## 8. Performance and security
+
+Design this page for a real factory application.
+
+Consider:
+
+- Hundreds or thousands of Associates.
+- Large gate transaction history.
+- Repeated date-range requests.
+- Database query performance.
+- Permission enforcement.
+- Input validation.
+- Safe export handling.
+- Timezone correctness.
+
+Do not expose personal information unnecessarily.
+
+Do not display complete Aadhaar numbers or sensitive Associate information.
+
+Do not break existing Gate Scanner, Associate Management, Visitor Management or Canteen functionality.
+
+---
+
+## 9. Testing requirements
+
+Generate tests for:
+
+1. Associate present with one ENTRY.
+2. Multiple ENTRY transactions on the same business date.
+3. Associate with no ENTRY.
+4. EXIT transaction without ENTRY.
+5. System Exit transaction.
+6. Business-day boundary at 03:00.
+7. Week aggregation.
+8. Month aggregation.
+9. Year aggregation.
+10. Previous-period comparison.
+11. Attendance percentage calculation.
+12. Inactive Associate handling.
+13. Associate credential replacement/history handling.
+14. Unauthorized user access.
+15. Search and filtering.
+16. Export functionality.
+
+Use the existing testing framework and conventions.
+
+---
+
+## 10. Deliverables: separate integration package
+
+Generate a separate folder named:
+
+`Workforce360_Attendance_Overview_Module`
+
+Do not modify the original repository.
+
+The folder should contain:
+
+```text
+Workforce360_Attendance_Overview_Module/
+│
+├── README.md
+│
+├── implementation/
+│   ├── templates/
+│   ├── static/
+│   │   ├── css/
+│   │   ├── js/
+│   │   └── images/
+│   ├── views/
+│   ├── services/
+│   ├── urls/
+│   └── other_required_files/
+│
+├── tests/
+│
+├── documentation/
+│   ├── architecture_analysis.md
+│   ├── database_mapping.md
+│   ├── attendance_calculation.md
+│   ├── integration_guide.md
+│   └── file_mapping.md
+│
+└── integration_checklist.md
+```
+
+Adapt the structure where necessary to match the actual repository architecture.
+
+Do not create empty placeholder files.
+
+Include every source file required for the feature.
+
+If an existing file needs modification, generate a complete proposed version of that file or a clearly documented patch. Do not silently omit existing code that must be preserved.
+
+The package must be independently understandable by Codex.
+
+---
+
+## 11. Integration documentation for Codex
+
+This is especially important.
+
+Another coding agent will merge your output into my actual project.
+
+Therefore, document:
+
+- Exact destination of every generated file.
+- Existing files that need modification.
+- Existing functions and models reused.
+- URL registration required.
+- Sidebar template changes required.
+- Static asset registration.
+- Database migration requirements, if any.
+- Dependencies, if any.
+- Environment/configuration changes, if any.
+- Tests to execute.
+- Manual verification steps.
+- Potential conflicts with existing application code.
+
+Provide a file-by-file integration mapping.
+
+Clearly identify which files are entirely new and which files modify existing application functionality.
+
+Avoid overwriting existing project files unnecessarily.
+
+---
+
+## 12. Final quality requirements
+
+Before delivering:
+
+- Verify that the generated code is consistent with the repository you inspected.
+- Check imports and references.
+- Check URL names and template paths.
+- Check database field names against actual models.
+- Check date handling against actual project helpers.
+- Check permissions against actual project roles.
+- Check that the JavaScript references real backend endpoints.
+- Check that no functionality is based on invented models or fields.
+- Check that the generated package contains all required files.
+
+If a requirement cannot be implemented because the repository lacks necessary data or functionality, explain the limitation and provide the safest compatible implementation.
+
+Do not pretend that an untested feature has passed tests.
+
+### Final response format
+
+When finished, provide:
+
+1. Repository architecture findings.
+2. Implemented functionality.
+3. Complete generated folder.
+4. Downloadable ZIP package, if supported.
+5. File-by-file integration instructions.
+6. Tests created and test results.
+7. Known limitations and assumptions.
+8. Exact instructions for giving the folder to Codex.
+
+**Final objective:** Deliver a complete, repository-compatible Attendance Overview module that Codex can merge into my existing ABB Workforce360 project with minimal changes and without breaking existing functionality.
