@@ -126,6 +126,11 @@ def _draw_visitor_back(c: canvas.Canvas, visitor, regular: str, bold: str) -> No
         c.setLineWidth(0.35)
         c.line(label_x, baseline - 6 * mm, value_right, baseline - 6 * mm)
 
+    # Reserve the space above this label for the host's handwritten signature.
+    c.setFillColor(NAVY)
+    c.setFont(regular, 6.6)
+    c.drawCentredString(W / 2, 5.5 * mm, "Host Signature")
+
 
 def visitor_card_pdf(visitor) -> bytes:
     """Build a two-page CR80 visitor ID-card PDF matching the associate card format."""

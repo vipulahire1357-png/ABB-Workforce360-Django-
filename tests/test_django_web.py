@@ -1226,6 +1226,25 @@ class DjangoWebAdapterTests(SimpleTestCase):
             self.assertEqual(len(card_pages), 2)
             self.assertIn(visitor_id, card_pages[0].extract_text())
             self.assertNotIn(visitor_id, card_pages[1].extract_text())
+            self.assertNotIn("Host Signature", card_pages[0].extract_text())
+            self.assertEqual(card_pages[1].extract_text().count("Host Signature"), 1)
+            from reportlab.lib.units import mm
+            from reportlab.pdfbase import pdfmetrics
+            from backend.services.cards import _font_names
+
+            signature_positions = []
+
+            def locate_signature(text, _cm, tm, _font, size):
+                if text.strip() == "Host Signature":
+                    signature_positions.append((tm[4], tm[5], size))
+
+            card_pages[1].extract_text(visitor_text=locate_signature)
+            self.assertEqual(len(signature_positions), 1)
+            x, y, size = signature_positions[0]
+            text_width = pdfmetrics.stringWidth("Host Signature", _font_names()[0], size)
+            self.assertAlmostEqual(x + text_width / 2, float(card_pages[1].mediabox.width) / 2, delta=0.2)
+            self.assertGreater(y, 3 * mm)
+            self.assertLess(y, 8 * mm)
             entry = self.client.post(
                 "/api/gate/scan",
                 data=json.dumps({"qr_code": visitor_id}),
