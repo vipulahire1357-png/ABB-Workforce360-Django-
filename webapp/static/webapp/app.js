@@ -7,6 +7,8 @@
   /* ---- Helpers ---- */
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const photoCameraClosers = new Set();
+  let cameraLifecycle = 0;
   const csrf = () =>
     $('meta[name="csrf-token"]')?.content ||
     $('input[name="csrfmiddlewaretoken"]')?.value || "";
@@ -16,13 +18,35 @@
     headers.set("X-CSRFToken", csrf());
     if (options.body && !(options.body instanceof FormData))
       headers.set("Content-Type", "application/json");
-    const res = await fetch(url, { ...options, headers, credentials: "same-origin" });
+    let res;
+    try {
+      res = await fetch(url, { ...options, headers, credentials: "same-origin" });
+    } catch (cause) {
+      if (cause.name === "AbortError") throw cause;
+      throw new Error("Connection error. Check the network and try again.");
+    }
     if (!res.ok) {
       let msg = `Request failed (${res.status})`;
-      try { const d = await res.json(); msg = d.detail || d.message || msg; } catch {}
-      throw new Error(msg);
+      try {
+        const d = await res.json();
+        const detail = d.detail || d.message;
+        if (typeof detail === "string") msg = detail;
+        else if (detail && typeof detail === "object") msg = "Check the submitted information.";
+      } catch {}
+      if (res.status === 401 || res.status === 403) {
+        document.dispatchEvent(new Event("workforce-access-denied"));
+        msg = res.status === 401 ? "Session expired. Sign in again." : "Access denied. Check your session and permissions.";
+      }
+      const error = new Error(msg);
+      error.status = res.status;
+      throw error;
     }
-    return res.status === 204 ? null : res.json().catch(() => null);
+    if (res.status === 204) return null;
+    try { return await res.json(); }
+    catch (error) {
+      if (error.name === "AbortError") throw error;
+      throw new Error("The server returned an unexpected response.");
+    }
   }
 
   const fmt = v => v ? new Date(v).toLocaleString() : "—";
@@ -30,6 +54,48 @@
   const escapeHtml = value => String(value ?? "—").replace(/[&<>"']/g, ch => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[ch]);
+
+  function closeButton(label, action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "window-close";
+    button.textContent = "✕";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", action);
+    return button;
+  }
+
+  function installModal(overlay, dialog, dismiss = () => overlay.remove()) {
+    const previous = document.activeElement;
+    dialog.classList.add("window-dialog");
+    if (!dialog.hasAttribute("role")) dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.prepend(closeButton("Dismiss dialog", dismiss));
+    const focusable = () => [...dialog.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']")]
+      .filter(el => el.getClientRects().length);
+    overlay.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault(); event.stopImmediatePropagation(); dismiss();
+      } else if (event.key === "Tab") {
+        const items = focusable();
+        if (!items.length) return;
+        if (event.shiftKey && document.activeElement === items[0]) {
+          event.preventDefault(); items.at(-1).focus();
+        } else if (!event.shiftKey && document.activeElement === items.at(-1)) {
+          event.preventDefault(); items[0].focus();
+        }
+      }
+    });
+    const observer = new MutationObserver(() => {
+      if (!overlay.isConnected) {
+        observer.disconnect();
+        if (previous?.isConnected) previous.focus();
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    focusable()[0]?.focus();
+  }
 
   function debounce(fn, ms) {
     let timer;
@@ -52,6 +118,7 @@
     overlay.querySelector("p").textContent = message;
     overlay.querySelector('[data-action="confirm"]').textContent = confirmLabel;
     document.body.append(overlay);
+    installModal(overlay, overlay.querySelector(".confirm-dialog"));
     overlay.querySelector('[data-action="cancel"]').addEventListener("click", () => overlay.remove());
     overlay.querySelector('[data-action="confirm"]').addEventListener("click", () => {
       overlay.remove(); onConfirm();
@@ -80,6 +147,7 @@
     overlay.querySelector(".form-label").textContent = inputLabel;
     overlay.querySelector('[data-action="confirm"]').textContent = confirmLabel;
     document.body.append(overlay);
+    installModal(overlay, overlay.querySelector(".confirm-dialog"));
     overlay.querySelector('[data-action="cancel"]').addEventListener("click", () => overlay.remove());
     overlay.querySelector('[data-action="confirm"]').addEventListener("click", () => {
       const val = overlay.querySelector("#prompt-input").value.trim();
@@ -249,7 +317,7 @@
     group.append(label);
     const actions = document.createElement("div");
     actions.className = "confirm-actions";
-    const cancel = mkButton("Cancel", "btn btn-secondary", () => overlay.remove());
+    const cancel = mkButton("Cancel", "btn btn-secondary", () => { if (!confirm.disabled) overlay.remove(); });
     const confirm = mkButton("Replace ID & QR", "btn btn-danger", async () => {
       confirm.disabled = true;
       try {
@@ -270,7 +338,8 @@
     dialog.append(heading, message, group, actions);
     overlay.append(dialog);
     document.body.append(overlay);
-    overlay.addEventListener("click", event => { if (event.target === overlay) overlay.remove(); });
+    installModal(overlay, dialog, () => { if (!confirm.disabled) overlay.remove(); });
+    overlay.addEventListener("click", event => { if (event.target === overlay && !confirm.disabled) overlay.remove(); });
     reason.focus();
   }
 
@@ -374,7 +443,7 @@
       overlay.innerHTML = `<div class="camera-dialog crop-dialog">
         <div class="camera-header">
           <div><h2>Crop Photo</h2><p>Drag to reposition · Scroll or slider to zoom · Fixed ID card ratio</p></div>
-          <button class="camera-close" data-action="cancel" title="Cancel">✕</button>
+
         </div>
         <div class="photo-crop-frame" id="crop-frame">
           <img id="crop-img" src="${imageSrc}" alt="Crop source" draggable="false">
@@ -391,6 +460,9 @@
         </div>
       </div>`;
       document.body.append(overlay);
+      const cancelCrop = () => cleanup(null);
+      photoCameraClosers.add(cancelCrop);
+      installModal(overlay, overlay.querySelector(".camera-dialog"), cancelCrop);
 
       const frame = overlay.querySelector("#crop-frame");
       const img = overlay.querySelector("#crop-img");
@@ -455,6 +527,7 @@
       frame.addEventListener("pointerup", () => { dragging = false; });
 
       function cleanup(result) {
+        photoCameraClosers.delete(cancelCrop);
         overlay.remove();
         resolve(result);
       }
@@ -482,22 +555,40 @@
     });
   }
 
+  function setPhotoPreview(preview, blob) {
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+    const url = URL.createObjectURL(blob);
+    preview.dataset.objectUrl = url;
+    preview.src = url;
+    preview.style.display = "block";
+  }
+
+  function clearPhotoPreview(preview) {
+    if (!preview) return;
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+    delete preview.dataset.objectUrl;
+    preview.removeAttribute("src");
+    preview.style.display = "none";
+  }
+
   /* ---- Photo upload with crop ---- */
   function setupPhotoUpload(fileId, previewId, btnId, cameraBtn) {
     const input = $("#" + fileId), preview = $("#" + previewId), btn = $("#" + btnId);
 
     async function handleFile(file) {
       if (!file) return;
+      const lifecycle = cameraLifecycle;
       const dataUrl = await new Promise((r) => {
-        const fr = new FileReader(); fr.onload = e => r(e.target.result); fr.readAsDataURL(file);
+        const fr = new FileReader(); fr.onload = e => r(e.target.result); fr.onerror = () => r(null); fr.readAsDataURL(file);
       });
+      if (!dataUrl || lifecycle !== cameraLifecycle) return;
       const croppedBlob = await openCropModal(dataUrl);
-      if (!croppedBlob) return;
+      if (!croppedBlob || lifecycle !== cameraLifecycle) return;
       const dt = new DataTransfer();
       dt.items.add(new File([croppedBlob], "photo.jpg", { type: "image/jpeg" }));
       input.files = dt.files;
       if (preview) {
-        preview.src = URL.createObjectURL(croppedBlob);
+        setPhotoPreview(preview, croppedBlob);
         preview.style.display = "block";
       }
     }
@@ -506,60 +597,60 @@
     input?.addEventListener("change", () => handleFile(input.files?.[0]));
 
     const camBtn = cameraBtn ? (typeof cameraBtn === "string" ? $(cameraBtn) : cameraBtn) : null;
-    if (camBtn) {
-      camBtn.addEventListener("click", async () => {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1440 } }
-          });
-          const camOverlay = document.createElement("div");
-          camOverlay.className = "camera-overlay";
-          camOverlay.innerHTML = `<div class="camera-dialog">
-            <div class="camera-header">
-              <div><h2>Take Photo</h2><p>Position the subject, then capture.</p></div>
-              <button class="camera-close" data-action="cancel" title="Close">✕</button>
-            </div>
-            <div class="camera-view"><video autoplay playsinline muted></video></div>
-            <div class="camera-actions">
-              <button class="btn btn-secondary" data-action="cancel">Cancel</button>
-              <button class="btn btn-primary" data-action="capture">📸 Capture</button>
-            </div>
-          </div>`;
-          document.body.append(camOverlay);
-          const video = camOverlay.querySelector("video");
-          video.srcObject = stream;
-          await video.play();
-
-          const closeCamera = () => {
-            stream.getTracks().forEach(t => t.stop());
-            camOverlay.remove();
-          };
-          camOverlay.querySelectorAll('[data-action="cancel"]').forEach(b =>
-            b.addEventListener("click", closeCamera)
-          );
-          camOverlay.addEventListener("click", (e) => { if (e.target === camOverlay) closeCamera(); });
-
-          camOverlay.querySelector('[data-action="capture"]').addEventListener("click", async () => {
-            const canvas = document.createElement("canvas");
-            canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-            canvas.getContext("2d").drawImage(video, 0, 0);
-            closeCamera();
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
-            const croppedBlob = await openCropModal(dataUrl);
-            if (!croppedBlob) return;
-            const dt = new DataTransfer();
-            dt.items.add(new File([croppedBlob], "photo.jpg", { type: "image/jpeg" }));
-            input.files = dt.files;
-            if (preview) {
-              preview.src = URL.createObjectURL(croppedBlob);
-              preview.style.display = "block";
-            }
-          });
-        } catch (err) {
-          notice("Camera not available: " + err.message, true);
-        }
-      });
-    }
+    camBtn?.addEventListener("click", async () => {
+      stopAllCameras();
+      const camOverlay = document.createElement("div");
+      camOverlay.className = "camera-overlay";
+      camOverlay.innerHTML = '<div class="camera-dialog">' +
+        '<div class="camera-header"><div><h2>Take Photo</h2><p>Position the subject, then capture.</p></div></div>' +
+        '<div class="camera-view"><video autoplay playsinline muted></video></div>' +
+        '<div class="camera-actions"><button class="btn btn-secondary" data-action="cancel">Cancel</button>' +
+        '<button class="btn btn-primary" data-action="capture" disabled>Capture</button></div></div>';
+      document.body.append(camOverlay);
+      const video = camOverlay.querySelector("video");
+      const capture = camOverlay.querySelector('[data-action="capture"]');
+      let stream = null, closed = false;
+      const closeCamera = () => {
+        if (closed) return;
+        closed = true;
+        stream?.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+        photoCameraClosers.delete(closeCamera);
+        camOverlay.remove();
+      };
+      photoCameraClosers.add(closeCamera);
+      installModal(camOverlay, camOverlay.querySelector(".camera-dialog"), closeCamera);
+      camOverlay.querySelector('[data-action="cancel"]').addEventListener("click", closeCamera);
+      camOverlay.addEventListener("click", event => { if (event.target === camOverlay) closeCamera(); });
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 1440 } }
+        });
+        if (closed) { stream.getTracks().forEach(track => track.stop()); return; }
+        video.srcObject = stream;
+        stream.getVideoTracks().forEach(track => track.addEventListener("ended", closeCamera));
+        await video.play();
+        if (closed) return;
+        capture.disabled = false;
+        capture.addEventListener("click", async () => {
+          if (!video.videoWidth || !video.videoHeight) return;
+          const canvas = document.createElement("canvas");
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          canvas.getContext("2d").drawImage(video, 0, 0);
+          closeCamera();
+          const croppedBlob = await openCropModal(canvas.toDataURL("image/jpeg", 0.92));
+          if (!croppedBlob) return;
+          const dt = new DataTransfer();
+          dt.items.add(new File([croppedBlob], "photo.jpg", { type: "image/jpeg" }));
+          input.files = dt.files;
+          if (preview) setPhotoPreview(preview, croppedBlob);
+        }, { once: true });
+      } catch (error) {
+        closeCamera();
+        notice(error.name === "NotAllowedError" ? "Camera Permission Denied" : "Camera unavailable.", true);
+      }
+    });
   }
   setupPhotoUpload("wf-photo", "wf-photo-preview", "wf-upload-btn", '[data-camera="associate-form"]');
   setupPhotoUpload("vf-photo", "vf-photo-preview", "vf-upload-btn", '[data-camera="visitor-form"]');
@@ -626,6 +717,7 @@
       </div>
     </div>`;
     document.body.append(overlay);
+    installModal(overlay, overlay.querySelector(".preview-card"));
     overlay.querySelector('[data-action="close"]').addEventListener("click", () => overlay.remove());
     overlay.querySelector('[data-action="download"]').addEventListener("click", () => downloadPdf(idCardUrl));
     overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
@@ -654,23 +746,62 @@
   };
 
   const activeQrScanners = new Map();
-  function stopQrScanner(formId, statusText = "Scanner stopped.") {
+  const scanTransactions = new Map();
+  const uncertainScans = new Set();
+  let currentPage = "";
+  const loadVersions = new Map();
+  const readControllers = new Map();
+  function beginLoad(name) {
+    readControllers.get(name)?.abort();
+    const controller = new AbortController();
+    readControllers.set(name, controller);
+    const version = (loadVersions.get(name) || 0) + 1;
+    loadVersions.set(name, version);
+    const current = () => !controller.signal.aborted && loadVersions.get(name) === version;
+    current.signal = controller.signal;
+    return current;
+  }
+  const scanPrefix = formId => formId === "gate-form" ? "gate" : "canteen";
+
+  function stopQrScanner(formId) {
     const scanner = activeQrScanners.get(formId);
     if (scanner) {
+      activeQrScanners.delete(formId);
+      scanner.state = "STOPPED";
       clearTimeout(scanner.timer);
-      scanner.stream.getTracks().forEach(track => track.stop());
+      scanner.decodeAbort?.abort();
+      scanner.stream?.getTracks().forEach(track => track.stop());
+      scanner.video.pause();
       scanner.video.srcObject = null;
       scanner.video.hidden = true;
-      activeQrScanners.delete(formId);
+      scanner.close?.remove();
     }
-    const button = $(`[data-qr-start="${formId}"]`);
+    const button = $('[data-qr-start="' + formId + '"]');
     if (button) button.textContent = "Start QR Scan";
-    const status = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-status`);
-    if (status && statusText) status.textContent = statusText;
+    const status = $("#" + scanPrefix(formId) + "-qr-status");
+    if (status) status.textContent = uncertainScans.has(formId) ? "Connection Error" : "Camera Off";
   }
 
+  function stopAllCameras() {
+    cameraLifecycle++;
+    for (const formId of [...activeQrScanners.keys()]) stopQrScanner(formId);
+    for (const close of [...photoCameraClosers]) close();
+  }
+
+  document.addEventListener("workforce-access-denied", stopAllCameras);
+  window.addEventListener("pagehide", () => {
+    stopAllCameras();
+    $$("[data-object-url]").forEach(clearPhotoPreview);
+  });
+  $("#logout")?.addEventListener("click", stopAllCameras);
+
   function openPage(name) {
-    for (const formId of activeQrScanners.keys()) stopQrScanner(formId);
+    stopAllCameras();
+    clearTimeout(dashboardRefreshTimer);
+    for (const controller of readControllers.values()) controller.abort();
+    readControllers.clear();
+    if (currentPage) loadVersions.set(currentPage, (loadVersions.get(currentPage) || 0) + 1);
+    currentPage = name;
     pages.forEach(p => { p.hidden = p.id !== `page-${name}`; });
     $$(".navitem").forEach(b => b.classList.toggle("active", b.dataset.page === name));
     const bc = $("#header-breadcrumb");
@@ -942,14 +1073,14 @@
 
     const actions = document.createElement("div");
     actions.className = "confirm-actions";
-    const close = mkButton("Close", "btn btn-secondary", () => overlay.remove());
+    const close = mkButton("Close", "btn btn-secondary", () => { if (!busy) overlay.remove(); });
     actions.append(close);
 
     dialog.append(heading, description, feedback, listHeader, tableWrap, group, actions);
     overlay.append(dialog);
     document.body.append(overlay);
-    overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); });
-    overlay.addEventListener("keydown", (event) => { if (event.key === "Escape") overlay.remove(); });
+    installModal(overlay, dialog, () => { if (!busy) overlay.remove(); });
+    overlay.addEventListener("click", (event) => { if (event.target === overlay && !busy) overlay.remove(); });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -1127,83 +1258,195 @@
   }
 
   /* ---- Camera QR scanners ---- */
-  for (const formId of ["gate-form", "canteen-form"]) {
-    const form = $(`#${formId}`);
-    const button = $(`[data-qr-start="${formId}"]`);
-    const video = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-preview`);
-    const status = $(`#${formId === "gate-form" ? "gate" : "canteen"}-qr-status`);
-    const input = $('input[name="qr_code"]', form);
-    button?.addEventListener("click", async () => {
-      if (activeQrScanners.has(formId)) {
-        stopQrScanner(formId);
-        return;
-      }
-      if (!navigator.mediaDevices?.getUserMedia) {
-        status.textContent = "Camera access is unavailable. Open this app in a secure browser context.";
-        return;
-      }
-      button.disabled = true;
-      status.textContent = "Starting camera…";
-      let stream;
-      try {
-        let detector = null;
-        if ("BarcodeDetector" in window) {
-          try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch {}
+  function showUncertainScan(formId) {
+    uncertainScans.add(formId);
+    rememberScan(formId, true);
+    const form = $("#" + formId);
+    let warning = form.querySelector(".scan-warning");
+    if (warning) return;
+    warning = document.createElement("div");
+    warning.className = "scan-warning";
+    warning.setAttribute("role", "alert");
+    const message = document.createElement("p");
+    message.textContent = "The transaction outcome is unknown. Check Today's Activity before scanning again.";
+    const acknowledge = mkButton("I verified recent activity", "btn btn-secondary", () => {
+      confirmAction("Verify transaction", "Have you checked recent activity and confirmed it is safe to continue?", "Continue", () => {
+        uncertainScans.delete(formId);
+        rememberScan(formId, false);
+        warning.remove();
+        const scanner = activeQrScanners.get(formId);
+        if (scanner) {
+          scanner.paused = false;
+          scanner.state = "WAITING_FOR_QR_REMOVAL";
         }
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        $("#" + scanPrefix(formId) + "-qr-status").textContent = scanner ? "Remove QR Code" : "Camera Off";
+      });
+    });
+    warning.append(message, acknowledge);
+    form.append(warning);
+  }
+
+  function rememberScan(formId, pending) {
+    try {
+      const key = "wf-pending-scan-" + formId;
+      if (pending) sessionStorage.setItem(key, "1");
+      else sessionStorage.removeItem(key);
+    } catch {}
+  }
+
+  async function submitScan(formId, qrCode) {
+    if (!qrCode || scanTransactions.has(formId) || uncertainScans.has(formId)) return;
+    const prefix = scanPrefix(formId);
+    const render = prefix === "gate" ? renderGateResult : renderCanteenResult;
+    const refresh = prefix === "gate" ? loadGateRecent : loadCanteenRecent;
+    scanTransactions.set(formId, true);
+    rememberScan(formId, true);
+    try {
+      const result = await api("/api/" + prefix + "/scan", {
+        method: "POST", body: JSON.stringify({ qr_code: qrCode })
+      });
+      if (!result || typeof result.accepted !== "boolean") throw new Error("Unexpected scan response.");
+      rememberScan(formId, false);
+      render(result);
+      beep(result.accepted);
+      $("#" + formId)?.reset();
+      if ($("#page-" + (prefix === "gate" ? "gate-scanner" : "canteen"))?.hidden)
+        notice(result.accepted ? "Scan accepted." : "Scan rejected.", !result.accepted);
+      await refresh();
+    } catch (error) {
+      if (error.status === 401 || error.status === 403 || error.status === 422 || error.status === 400) {
+        rememberScan(formId, false);
+        notice(error.message, true);
+      } else {
+        const scanner = activeQrScanners.get(formId);
+        if (scanner) scanner.paused = true;
+        showUncertainScan(formId);
+        await refresh();
+      }
+    } finally {
+      scanTransactions.delete(formId);
+    }
+  }
+
+  for (const formId of ["gate-form", "canteen-form"]) {
+    const form = $("#" + formId);
+    const button = $('[data-qr-start="' + formId + '"]');
+    const prefix = scanPrefix(formId);
+    const video = $("#" + prefix + "-qr-preview");
+    const status = $("#" + prefix + "-qr-status");
+    try {
+      if (form && sessionStorage.getItem("wf-pending-scan-" + formId)) showUncertainScan(formId);
+    } catch {}
+    form?.addEventListener("submit", event => {
+      event.preventDefault();
+      submitScan(formId, new FormData(form).get("qr_code"));
+    });
+    button?.addEventListener("click", async () => {
+      if (activeQrScanners.has(formId)) { stopQrScanner(formId); return; }
+      if (uncertainScans.has(formId)) { status.textContent = "Connection Error"; return; }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        status.textContent = "Camera unavailable. Use a secure connection and supported browser.";
+        return;
+      }
+      stopAllCameras();
+      const scanner = { state: "STARTING", video, stream: null, timer: null, blocked: new Map(), paused: false };
+      activeQrScanners.set(formId, scanner);
+      const current = () => activeQrScanners.get(formId) === scanner;
+      status.textContent = "Starting Camera";
+      button.textContent = "Stop QR Scan";
+      scanner.close = closeButton("Close camera", () => stopQrScanner(formId));
+      scanner.close.classList.add("scanner-close");
+      form.prepend(scanner.close);
+      try {
+        if ("BarcodeDetector" in window) {
+          try { scanner.detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch {}
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } }, audio: false
+        });
+        if (!current()) { stream.getTracks().forEach(track => track.stop()); return; }
+        scanner.stream = stream;
+        stream.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
+          if (current()) { stopQrScanner(formId); status.textContent = "Camera disconnected"; }
+        }));
         video.srcObject = stream;
         video.hidden = false;
         await video.play();
+        if (!current()) return;
         const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        const scanner = { stream, video, timer: null, detector };
-        activeQrScanners.set(formId, scanner);
-        button.textContent = "Stop QR Scan";
-        status.textContent = detector
-          ? "Point the camera at the ID card QR code."
-          : "Point the camera at the QR code. Using the compatible QR decoder.";
-        button.disabled = false;
-        const scanFrame = async () => {
-          if (!activeQrScanners.has(formId)) return;
+        const context = canvas.getContext("2d");
+        scanner.state = "READY";
+        status.textContent = "Ready for Next QR";
+        let failures = 0;
+        const schedule = () => {
+          if (current()) scanner.timer = setTimeout(scanFrame, scanner.detector ? 200 : 700);
+        };
+        async function scanFrame() {
+          if (!current()) return;
+          if (scanner.paused || scanTransactions.has(formId)) { schedule(); return; }
           try {
-            let value = "";
-            if (detector) {
-              const codes = await detector.detect(video);
-              value = codes.find(code => code.rawValue)?.rawValue?.trim() || "";
-            } else if (video.videoWidth && video.videoHeight) {
-              const scale = Math.min(1, 800 / video.videoWidth);
-              canvas.width = Math.round(video.videoWidth * scale);
-              canvas.height = Math.round(video.videoHeight * scale);
-              context.drawImage(video, 0, 0, canvas.width, canvas.height);
-              const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.72));
-              if (blob) {
-                const frame = new FormData();
-                frame.append("frame", blob, "qr-frame.jpg");
-                const decoded = await api("/api/qr/decode", { method: "POST", body: frame });
-                value = decoded?.qr_code?.trim() || "";
+            let values;
+            if (scanner.detector) {
+              try {
+                const codes = await scanner.detector.detect(video);
+                values = codes.map(code => code.rawValue?.trim()).filter(Boolean);
+              } catch {
+                if (!current()) return;
+                scanner.detector = null;
+                schedule(); return;
               }
+            } else if (video.videoWidth && video.videoHeight && context) {
+              const scale = Math.min(1, 640 / video.videoWidth, 480 / video.videoHeight);
+              canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+              canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+              context.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.7));
+              if (!current()) return;
+              if (!blob) throw new Error("Camera frame unavailable.");
+              const frame = new FormData();
+              frame.append("frame", blob, "qr-frame.jpg");
+              scanner.decodeAbort = new AbortController();
+              const decoded = await api("/api/qr/decode", {
+                method: "POST", body: frame, signal: scanner.decodeAbort.signal
+              });
+              values = decoded?.qr_code ? [decoded.qr_code.trim()] : [];
+            } else { schedule(); return; }
+            if (!current()) return;
+            failures = 0;
+            const visible = new Set(values);
+            for (const [value, missing] of scanner.blocked) {
+              if (visible.has(value)) scanner.blocked.set(value, 0);
+              else if (missing >= 1) scanner.blocked.delete(value);
+              else scanner.blocked.set(value, missing + 1);
             }
-            if (value) {
-              input.value = value;
-              stopQrScanner(formId, "QR code detected. Processing scan…");
-              form.requestSubmit();
+            const next = [...visible].find(value => !scanner.blocked.has(value));
+            if (next) {
+              scanner.blocked.set(next, 0);
+              scanner.state = "PROCESSING";
+              status.textContent = "Processing Scan";
+              await submitScan(formId, next);
+              if (!current()) return;
+            }
+            if (!scanner.paused) {
+              scanner.state = scanner.blocked.size ? "WAITING_FOR_QR_REMOVAL" : "READY";
+              status.textContent = scanner.blocked.size ? "Remove QR Code" : "Ready for Next QR";
+            } else status.textContent = "Connection Error";
+          } catch (error) {
+            if (!current()) return;
+            if (error.status === 401 || error.status === 403 || ++failures >= 3) {
+              stopQrScanner(formId);
+              status.textContent = "Connection Error";
+              notice("QR decoder unavailable. Check the connection and restart the camera.", true);
               return;
             }
-          } catch (error) {
-            if (error.message?.includes("QR camera")) status.textContent = error.message;
           }
-          scanner.timer = setTimeout(scanFrame, detector ? 180 : 350);
-        };
-        scanFrame();
+          schedule();
+        }
+        schedule();
       } catch (error) {
-        stream?.getTracks().forEach(track => track.stop());
-        video.srcObject = null;
-        video.hidden = true;
-        status.textContent = error?.name === "NotAllowedError"
-          ? "Camera permission was denied. Allow camera access and try again."
-          : "Could not start the camera. Check that a camera is available.";
-      } finally {
-        button.disabled = false;
+        if (!current()) return;
+        stopQrScanner(formId);
+        status.textContent = error?.name === "NotAllowedError" ? "Camera Permission Denied" : "Camera unavailable";
       }
     });
   }
@@ -1214,8 +1457,10 @@
 
   let dashboardRefreshTimer = null;
   async function loadDashboard() {
+    const current = beginLoad("dashboard");
     try {
-      const summary = await api("/api/summary");
+      const summary = await api("/api/summary", { signal: current.signal });
+      if (!current() || currentPage !== "dashboard") return;
       $("#dash-total").textContent = summary.total;
       $("#dash-active").textContent = summary.active;
       $("#dash-inactive").textContent = summary.inactive;
@@ -1228,17 +1473,20 @@
       clearTimeout(dashboardRefreshTimer);
       dashboardRefreshTimer = window.setTimeout(loadDashboard, summary.refresh_after_ms);
     } catch (e) {
+      if (!current() || currentPage !== "dashboard") return;
       dashboardRefreshTimer = window.setTimeout(loadDashboard, 60_000);
       notice(e.message, true);
     }
   }
 
   async function loadAssociates() {
+    const current = beginLoad("associates");
     try {
       const q = new URLSearchParams({ page: String(associatePage), page_size: String(listPageSize) });
       const term = $("#associate-search")?.value.trim();
       if (term) q.set("contact_no", term);
-      const data = await api(`/api/associates?${q}`);
+      const data = await api(`/api/associates?${q}`, { signal: current.signal });
+      if (!current()) return;
       $("#associate-total").textContent = data.total;
       $("#associate-active").textContent = data.active;
       $("#associate-inactive").textContent = data.inactive;
@@ -1296,7 +1544,7 @@
                 });
                 loadAssociates();
                 notice(`Associate ${a.name} ${newStatus === "Active" ? "activated" : "deactivated"}.`);
-              } catch (e) { notice(e.message, true); }
+              } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
             };
             if (newStatus === "Inactive") {
       confirmAction(
@@ -1313,7 +1561,7 @@
         tr.append(actions);
         return tr;
       }));
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   /* ---- Associate Registration ---- */
@@ -1326,24 +1574,27 @@
       const fd = uppercaseFormData(new FormData(form));
       const result = await api("/api/associates", { method: "POST", body: fd });
       form.reset();
-      const preview = $("#wf-photo-preview"); if (preview) preview.style.display = "none";
+      const preview = $("#wf-photo-preview"); clearPhotoPreview(preview);
       $("#associate-register-panel")?.setAttribute("hidden", "");
       notice(`Associate registered — ID: ${result.associate_id}, Number: ${result.associate_no}`);
       showPreview("associate", result);
       loadAssociates();
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
     finally { btnLoad(submit, false); }
   });
 
   /* ---- Gate ---- */
   async function loadGateRecent() {
+    const current = beginLoad("gate-recent");
     try {
-      const data = await api("/api/gate/transactions?today_only=1&page=1&page_size=10");
+      const data = await api("/api/gate/transactions?today_only=1&page=1&page_size=10", { signal: current.signal });
+      if (!current()) return;
       renderGateFeed("#gate-recent", data.items);
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   async function loadGateHistory() {
+    const current = beginLoad("gate-history");
     try {
       const dateFilter = buildTransactionDateParams("gate");
       showDateFilterError("gate", dateFilter.error);
@@ -1361,9 +1612,10 @@
       if (presence) q.set("presence", presence);
       const reportQuery = new URLSearchParams(dateFilter.params);
       const [data, report] = await Promise.all([
-        api(`/api/gate/transactions?${q}`),
-        api(`/api/gate/report?${reportQuery}`),
+        api(`/api/gate/transactions?${q}`, { signal: current.signal }),
+        api(`/api/gate/report?${reportQuery}`, { signal: current.signal }),
       ]);
+      if (!current()) return;
       renderGateTableRows("#gate-history-rows", data.items);
       const counts = $("#gate-history-counts");
       if (counts) counts.replaceChildren(
@@ -1374,7 +1626,7 @@
       );
       saveTransactionFilterState("gate");
       setAppliedDatePeriod("gate");
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   function renderGateFeed(target, rows) {
@@ -1430,20 +1682,6 @@
     }));
   }
 
-  /* Gate scan handler */
-  $("#gate-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const qrCode = new FormData(form).get("qr_code");
-    try {
-      const result = await api("/api/gate/scan", { method: "POST", body: JSON.stringify({ qr_code: qrCode }) });
-      renderGateResult(result);
-      beep(result.accepted);
-      form.reset();
-      await loadGateRecent();
-    } catch (e) { notice(e.message, true); }
-  });
-
   function renderGateResult(result) {
     const box = $("#gate-result");
     if (!box) return;
@@ -1480,10 +1718,19 @@
       html += `<div class="cooldown-banner"><svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clip-rule="evenodd"/></svg><div><b>Cooldown active — ${mins} min remaining</b><p>Minimum ${mins} minutes between entry and exit.</p></div></div>`;
     }
     box.innerHTML = html;
+    addResultClose(box);
+  }
+
+  function addResultClose(box) {
+    box.prepend(closeButton("Dismiss scan result", () => {
+      box.style.display = "none";
+      box.replaceChildren();
+    }));
   }
 
   /* ---- Visitors ---- */
   async function loadVisitors() {
+    const current = beginLoad("visitors");
     try {
       const dateFilter = buildTransactionDateParams("visitor");
       showDateFilterError("visitor", dateFilter.error);
@@ -1494,7 +1741,8 @@
       const status = $("#visitor-status")?.value ?? "";
       if (contact) q.set("contact_no", contact);
       if (status) q.set("status", status);
-      const data = await api(`/api/visitors?${q}`);
+      const data = await api(`/api/visitors?${q}`, { signal: current.signal });
+      if (!current()) return;
       const counts = $("#visitor-counts");
       if (counts) {
         counts.replaceChildren(
@@ -1540,7 +1788,7 @@
         tr.append(actions);
         return tr;
       }));
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   /* Visitor registration */
@@ -1560,24 +1808,27 @@
       if (companySelect) companySelect.value = "";
       if (companyOtherGroup) companyOtherGroup.hidden = true;
       if (companyHidden) companyHidden.value = "";
-      const preview = $("#vf-photo-preview"); if (preview) preview.style.display = "none";
+      const preview = $("#vf-photo-preview"); clearPhotoPreview(preview);
       $("#visitor-register-panel")?.setAttribute("hidden", "");
       notice(`Visitor pass issued: ${v.visitor_no}. Valid through today.`);
       showPreview("visitor", v);
       await loadVisitors();
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
     finally { btnLoad(submit, false); }
   });
 
   /* ---- Canteen ---- */
   async function loadCanteenRecent() {
+    const current = beginLoad("canteen-recent");
     try {
-      const data = await api("/api/canteen/transactions?today_only=1&page=1&page_size=10");
+      const data = await api("/api/canteen/transactions?today_only=1&page=1&page_size=10", { signal: current.signal });
+      if (!current()) return;
       renderCanteenFeed("#canteen-recent", data.items);
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   async function loadCanteenTransactions() {
+    const current = beginLoad("canteen-transactions");
     try {
       const dateFilter = buildTransactionDateParams("canteen");
       showDateFilterError("canteen", dateFilter.error);
@@ -1592,9 +1843,12 @@
       if (resultVal) q.set("result", resultVal);
       if (personType) q.set("person_type", personType);
       if (mealType) q.set("meal_type", mealType);
-      const data = await api(`/api/canteen/transactions?${q}`);
+      const [data, day] = await Promise.all([
+        api(`/api/canteen/transactions?${q}`, { signal: current.signal }),
+        api(`/api/canteen/report?${dateFilter.params}`, { signal: current.signal })
+      ]);
+      if (!current()) return;
       renderCanteenTableRows("#canteen-transaction-rows", data.items);
-      const day = await api(`/api/canteen/report?${dateFilter.params}`);
       const counts = $("#canteen-counts");
       if (counts) {
         counts.replaceChildren(
@@ -1606,7 +1860,7 @@
       }
       saveTransactionFilterState("canteen");
       setAppliedDatePeriod("canteen");
-    } catch (e) { notice(e.message, true); }
+    } catch (e) { if (e.name !== "AbortError") notice(e.message, true); }
   }
 
   function renderCanteenFeed(target, rows) {
@@ -1660,22 +1914,6 @@
     }));
   }
 
-  /* Canteen scan handler */
-  $("#canteen-form")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    try {
-      const result = await api("/api/canteen/scan", {
-        method: "POST",
-        body: JSON.stringify({ qr_code: new FormData(form).get("qr_code") }),
-      });
-      renderCanteenResult(result);
-      beep(result.accepted);
-      form.reset();
-      await loadCanteenRecent();
-    } catch (e) { notice(e.message, true); }
-  });
-
   function renderCanteenResult(result) {
     const box = $("#canteen-result");
     if (!box) return;
@@ -1705,6 +1943,7 @@
       html += `<div style="margin-top:10px;font-size:11px;color:var(--text-3)">Gate entry: ${escapeHtml(fmt(result.gate_entry_time))}</div>`;
     }
     box.innerHTML = html;
+    addResultClose(box);
   }
 
   /* ---- Initial page ---- */

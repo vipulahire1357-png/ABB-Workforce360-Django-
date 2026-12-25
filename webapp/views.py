@@ -38,6 +38,7 @@ from backend.services.identity import (
     issue_associate_qr_token,
     decrypt_aadhaar,
     decrypt_associate_qr_token,
+    unknown_qr_reference,
 )
 from backend.services.aadhaar import has_duplicate_aadhaar, AadhaarVerificationError
 from backend.services.photos import MAX_BYTES, validate_photo
@@ -61,7 +62,8 @@ def api_error(message, status=400):
 def parse_body(request):
     if request.content_type and "application/json" in request.content_type:
         try:
-            return json.loads(request.body or b"{}")
+            body = json.loads(request.body or b"{}")
+            return body if isinstance(body, dict) else None
         except (ValueError, UnicodeDecodeError):
             return None
     return request.POST
@@ -273,14 +275,27 @@ def serialize_associate(associate, *, include_sensitive=True):
 
 
 def serialize_gate(row, name=None, photo_url=None):
+    unknown = row.person_type == "UNKNOWN"
+    qr_reference = row.qr_code_scanned
+    person_id = row.person_id
+    if unknown:
+        qr_reference = unknown_qr_reference(qr_reference or "")
+        person_id = unknown_qr_reference(person_id or "")
+    elif qr_reference and (
+        re.match(r"^WFQR[1-9][0-9]*-", qr_reference, re.I)
+        or qr_reference not in {person_id, "SYSTEM-EXIT"}
+    ):
+        qr_reference = unknown_qr_reference(qr_reference)
+    if person_id and re.match(r"^WFQR[1-9][0-9]*-", person_id, re.I):
+        person_id = unknown_qr_reference(person_id)
     return {
         "id": row.id,
         "event_date": row.event_date.isoformat(),
         "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,
-        "person_id": row.person_id,
+        "person_id": person_id,
         "person_type": row.person_type,
         "event_type": row.event_type,
-        "qr_code_scanned": row.qr_code_scanned,
+        "qr_code_scanned": qr_reference,
         "validation_result": row.validation_result,
         "rejection_reason": row.rejection_reason,
         "operator_id": row.operator_id,
@@ -293,7 +308,9 @@ def serialize_gate(row, name=None, photo_url=None):
 def serialize_canteen(row, name=None, photo_url=None):
     return {
         "id": row.id,
-        "person_id": row.person_id,
+        "person_id": unknown_qr_reference(row.person_id or "")
+        if row.person_type == "UNKNOWN" or re.match(r"^WFQR[1-9][0-9]*-", row.person_id or "", re.I)
+        else row.person_id,
         "person_type": row.person_type,
         "business_date": row.business_date.isoformat(),
         "scan_timestamp": row.scan_timestamp.isoformat() if row.scan_timestamp else None,

@@ -6,7 +6,7 @@
   <title>Sign in · Workforce360</title>
   <meta name="description" content="Sign in to the Workforce360 workforce management portal.">
   <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
-  <link rel="stylesheet" href="{% static 'webapp/app.css' %}">
+  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261225-1">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
 <body class="login-page">
@@ -53,6 +53,6 @@
     <p class="login-footer">Access is restricted to provisioned Workforce360 operators.</p>
   </form>
 
-  <script src="{% static 'webapp/app.js' %}" defer></script>
+  <script src="{% static 'webapp/app.js' %}?v=20261225-1" defer></script>
 </body>
 </html>

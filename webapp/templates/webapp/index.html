@@ -7,7 +7,7 @@
   <title>Workforce360</title>
   <meta name="description" content="Workforce360 workforce management, gate operations, and canteen services.">
   <link rel="icon" href="{% static 'webapp/workforce360-logo.svg' %}?v=20261105-5" type="image/svg+xml">
-  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261208-1">
+  <link rel="stylesheet" href="{% static 'webapp/app.css' %}?v=20261225-1">
   <link rel="stylesheet" href="{% static 'webapp/attendance.css' %}?v=20261210-1">
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('wf-theme')||''}catch(e){}</script>
 </head>
@@ -280,7 +280,7 @@
               <video class="qr-preview" id="gate-qr-preview" playsinline muted hidden></video>
               <div class="scan-input-row">
                 <button class="btn btn-primary scan-btn qr-start" type="button" data-qr-start="gate-form">Start QR Scan</button>
-                <span class="qr-status" id="gate-qr-status" role="status" aria-live="polite">Use your camera to scan a QR code.</span>
+              <span class="qr-status" id="gate-qr-status" role="status" aria-live="polite">Camera Off</span>
               </div>
               <p class="scan-hint">Only QR codes are accepted. Camera access is required.</p>
             </form>
@@ -558,7 +558,7 @@
               <video class="qr-preview" id="canteen-qr-preview" playsinline muted hidden></video>
               <div class="scan-input-row">
                 <button class="btn btn-primary scan-btn qr-start" type="button" data-qr-start="canteen-form" style="background:var(--info)">Start QR Scan</button>
-                <span class="qr-status" id="canteen-qr-status" role="status" aria-live="polite">Use your camera to scan a QR code.</span>
+              <span class="qr-status" id="canteen-qr-status" role="status" aria-live="polite">Camera Off</span>
               </div>
               <p class="scan-hint">Only QR codes are accepted. Camera access is required.</p>
               <p class="scan-hint">One scan per meal per person per day. Gate entry required.</p>
@@ -568,7 +568,7 @@
           <div class="card feed-panel">
             <div class="feed-header">
               <h3><span class="pulse-dot"></span> Today's Activity</h3>
-              <button class="btn btn-secondary btn-xs" data-refresh="canteen-transactions">Refresh</button>
+              <button class="btn btn-secondary btn-xs" data-refresh="canteen">Refresh</button>
             </div>
             <div class="feed-list" id="canteen-recent"></div>
           </div>
@@ -672,7 +672,7 @@
 
 </div><!-- /shell -->
 
-<script src="{% static 'webapp/app.js' %}?v=20261208-system-exit-1" defer></script>
+<script src="{% static 'webapp/app.js' %}?v=20261225-1" defer></script>
 <script src="{% static 'webapp/nav-groups.js' %}?v=20261210-1" defer></script>
 <script src="{% static 'webapp/attendance.js' %}?v=20261210-1" defer></script>
 </body>

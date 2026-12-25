@@ -475,3 +475,242 @@ def test_dashboard_daily_activity_cards_and_date(browser_server):
         dialog.get_by_role("button", name="Cancel").click()
         assert page.get_by_role("alertdialog").count() == 0
         browser.close()
+
+
+CAMERA_MOCK = """
+(() => {
+  window.cameraStarts = 0;
+  window.cameraStops = 0;
+  window.decodeCalls = 0;
+  window.testQR = "";
+  window.cameraMode = "ready";
+  const makeStream = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640; canvas.height = 480;
+    const ctx = canvas.getContext("2d");
+    ctx.fillRect(0, 0, 640, 480);
+    const stream = canvas.captureStream(10);
+    const track = stream.getVideoTracks()[0];
+    const stop = track.stop.bind(track);
+    track.stop = () => { window.cameraStops++; stop(); };
+    return stream;
+  };
+  navigator.mediaDevices.getUserMedia = async () => {
+    window.cameraStarts++;
+    if (window.cameraMode === "denied") throw new DOMException("Denied", "NotAllowedError");
+    if (window.cameraMode === "pending") return new Promise(resolve => {
+      window.resolveCamera = () => resolve(makeStream());
+    });
+    return makeStream();
+  };
+  window.BarcodeDetector = class {
+    async detect() {
+      window.decodeCalls++;
+      return window.testQR ? [{rawValue: window.testQR}] : [];
+    }
+  };
+})();
+"""
+
+
+def scanner_login(page, base):
+    page.goto(base)
+    page.locator("#login-username").fill("browser-admin")
+    page.locator("#login-password").fill("Browser-Only-Password-123!")
+    page.locator("#login-submit").click()
+    page.locator(".navitem").first.wait_for()
+
+
+def scanner_nav(page, name):
+    menu = page.locator("#mobile-toggle")
+    if menu.is_visible():
+        menu.click()
+    page.locator(f'[data-page="{name}"]').click()
+
+
+@pytest.mark.parametrize("station,viewport", [("gate", 1280), ("canteen", 900)])
+def test_continuous_scanner_lifecycle(browser_server, station, viewport):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": viewport, "height": 900})
+        page.set_default_timeout(6000)
+        page.add_init_script(CAMERA_MOCK)
+        scanner_login(page, browser_server)
+        scanner_nav(page, "gate-scanner" if station == "gate" else "canteen")
+        scans = []
+        pending = []
+
+        def scan_route(route):
+            code = route.request.post_data_json["qr_code"]
+            scans.append(code)
+            if code == "SLOW":
+                pending.append(route)
+                return
+            route.fulfill(
+                json={"accepted": code != "BAD", "event_type": "ENTRY", "reason": "TEST", "meal_type": "Lunch"}
+            )
+
+        page.route(f"**/api/{station}/scan", scan_route)
+        start = page.locator(f'[data-qr-start="{station}-form"]')
+        status = page.locator(f"#{station}-qr-status")
+        start.click()
+        page.wait_for_function("window.decodeCalls >= 2")
+        page.evaluate("window.testQR = 'FIRST'")
+        page.locator(f"#{station}-result").wait_for(state="visible")
+        page.wait_for_function("window.decodeCalls >= 5")
+        assert scans == ["FIRST"]
+        assert page.evaluate("window.cameraStarts") == 1
+        page.evaluate("window.testQR = 'BAD'")
+        page.wait_for_function(f"document.querySelector('#{station}-result').innerText.includes('Rejected')")
+        assert scans == ["FIRST", "BAD"]
+        page.locator(f"#{station}-result").get_by_role("button", name="Dismiss scan result").click()
+        assert start.inner_text() == "Stop QR Scan"
+        before = page.evaluate("window.decodeCalls")
+        page.evaluate("window.testQR = ''")
+        page.wait_for_function(f"window.decodeCalls >= {before + 3}")
+        page.evaluate("window.testQR = 'FIRST'")
+        page.wait_for_function(f"document.querySelector('#{station}-result').style.display === 'block'")
+        assert scans == ["FIRST", "BAD", "FIRST"]
+
+        page.wait_for_function(f"document.querySelector('#{station}-qr-status').innerText === 'Remove QR Code'")
+        with page.expect_request(f"**/api/{station}/scan"):
+            page.evaluate("window.testQR = 'SLOW'")
+        for _ in range(30):
+            if pending:
+                break
+            page.wait_for_timeout(100)
+        assert len(pending) == 1
+        page.wait_for_function(f"document.querySelector('#{station}-qr-status').innerText === 'Processing Scan'")
+        before = page.evaluate("window.decodeCalls")
+        page.wait_for_timeout(700)
+        assert page.evaluate("window.decodeCalls") == before
+        assert len(pending) == 1
+        pending[0].fulfill(json={"accepted": True, "event_type": "ENTRY", "reason": "TEST"})
+        page.wait_for_function(f"document.querySelector('#{station}-qr-status').innerText === 'Remove QR Code'")
+        page.locator(f"#{station}-form").get_by_role("button", name="Close camera").click()
+        assert page.evaluate("window.cameraStops") == 1
+        assert status.inner_text() == "Camera Off"
+        start.click()
+        page.wait_for_function("window.cameraStarts === 2")
+        scanner_nav(page, "dashboard")
+        assert page.evaluate("window.cameraStops") == 2
+        browser.close()
+
+
+def test_camera_pending_permission_and_unknown_outcome(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.add_init_script(CAMERA_MOCK)
+        page.set_default_timeout(6000)
+        scanner_login(page, browser_server)
+        page.locator('[data-page="gate-scanner"]').click()
+        start = page.locator('[data-qr-start="gate-form"]')
+        page.evaluate("window.cameraMode = 'pending'")
+        start.click()
+        page.wait_for_function("typeof window.resolveCamera === 'function'")
+        page.get_by_role("button", name="Close camera").click()
+        page.evaluate("window.resolveCamera()")
+        page.wait_for_function("window.cameraStops === 1")
+        page.evaluate("window.cameraMode = 'denied'")
+        start.click()
+        page.wait_for_function("document.querySelector('#gate-qr-status').innerText === 'Camera Permission Denied'")
+        page.evaluate("window.cameraMode = 'ready'")
+        page.route("**/api/gate/scan", lambda route: route.abort())
+        start.click()
+        page.evaluate("window.testQR = 'UNCERTAIN'")
+        page.get_by_role("button", name="I verified recent activity").wait_for()
+        assert "unknown" in page.locator(".scan-warning").inner_text()
+        assert not page.locator("#gate-result").is_visible()
+        page.reload()
+        page.get_by_role("button", name="I verified recent activity").wait_for()
+        assert page.locator('[data-qr-start="gate-form"]').inner_text() == "Start QR Scan"
+        page.get_by_role("button", name="I verified recent activity").click()
+        page.get_by_role("button", name="Continue", exact=True).click()
+        page.evaluate("window.testQR = ''")
+        page.reload()
+        page.locator("#gate-form").wait_for(state="visible")
+        browser.close()
+
+
+def test_scanner_stops_on_session_expiration(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        page.add_init_script(CAMERA_MOCK)
+        scanner_login(page, browser_server)
+        scanner_nav(page, "gate-scanner")
+        page.route(
+            "**/api/gate/scan", lambda route: route.fulfill(status=401, json={"detail": "Authentication required"})
+        )
+        page.locator('[data-qr-start="gate-form"]').click()
+        page.evaluate("window.testQR = 'EXPIRED'")
+        page.wait_for_function("window.cameraStops === 1")
+        assert page.locator("#gate-qr-status").inner_text() == "Camera Off"
+        assert not page.locator("#gate-result").is_visible()
+        browser.close()
+
+
+def test_fallback_decoder_and_activity_refresh(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        page.add_init_script(
+            CAMERA_MOCK + "\nwindow.BarcodeDetector = class { constructor() { throw Error('unsupported'); } };"
+        )
+        scanner_login(page, browser_server)
+        page.locator('[data-page="canteen"]').click()
+        frames = []
+        scans = []
+        page.route("**/api/qr/decode", lambda route: (frames.append(1), route.fulfill(json={"qr_code": "FALLBACK"})))
+        page.route(
+            "**/api/canteen/scan",
+            lambda route: (
+                scans.append(1),
+                route.fulfill(json={"accepted": False, "reason": "NO_GATE_ENTRY", "meal_type": "Lunch"}),
+            ),
+        )
+        page.locator('[data-qr-start="canteen-form"]').click()
+        page.locator("#canteen-result").wait_for(state="visible")
+        page.wait_for_timeout(1700)
+        assert len(scans) == 1
+        assert 1 <= len(frames) <= 5
+        with page.expect_response(lambda response: "/api/canteen/transactions?today_only=1" in response.url):
+            page.locator('#page-canteen [data-refresh="canteen"]').click()
+        page.locator('[data-qr-start="canteen-form"]').click()
+        assert page.evaluate("window.cameraStops") == 1
+        browser.close()
+
+
+def test_photo_camera_cancel_crop_and_cleanup(browser_server):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.set_default_timeout(6000)
+        page.add_init_script(CAMERA_MOCK)
+        scanner_login(page, browser_server)
+        group = page.locator('[data-nav-group="associate-management"] .nav-group-toggle')
+        if group.get_attribute("aria-expanded") == "false":
+            group.click()
+        page.locator('[data-page="associates"]').click()
+        page.locator("#toggle-associate-register").click()
+        camera = page.locator('[data-camera="associate-form"]')
+        page.evaluate("window.cameraMode = 'pending'")
+        camera.click()
+        page.wait_for_function("typeof window.resolveCamera === 'function'")
+        page.get_by_role("button", name="Dismiss dialog").click()
+        page.evaluate("window.resolveCamera()")
+        page.wait_for_function("window.cameraStops === 1")
+        page.evaluate("window.cameraMode = 'ready'")
+        camera.click()
+        page.get_by_role("button", name="Capture", exact=True).click()
+        page.get_by_role("button", name="Crop & Save").click()
+        page.locator("#wf-photo-preview").wait_for(state="visible")
+        assert page.evaluate("window.cameraStops") == 2
+        assert page.locator("#wf-photo-preview").get_attribute("src").startswith("blob:")
+        camera.click()
+        page.get_by_role("button", name="Dismiss dialog").click()
+        assert page.evaluate("window.cameraStops") == 3
+        browser.close()

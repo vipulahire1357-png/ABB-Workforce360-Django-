@@ -545,6 +545,28 @@ tr:hover td { background: var(--surface-hover); }
 .qr-preview[hidden] { display: none; }
 .qr-status { color: var(--text-2); font-size: 13px; }
 
+.window-dialog, .scan-panel, .result-card { position: relative; }
+.window-dialog { padding-top: 48px; }
+.window-close {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border: 0; border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-2); font-size: 16px; cursor: pointer;
+}
+.window-close:hover { background: var(--error); color: white; }
+.window-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.result-card > .window-close, .scan-panel > .scanner-close { top: 8px; right: 8px; }
+.scan-panel:has(.scanner-close) { padding-top: 48px; }
+.result-card { padding-top: 38px; }
+.preview-card.window-dialog { padding-top: 0; }
+.preview-card .window-close { background: var(--surface); }
+.preview-card .window-close:hover { background: var(--error); }
+.scan-warning {
+  margin-top: 12px; padding: 12px; border: 1px solid var(--warning-border);
+  border-radius: var(--radius-xs); background: var(--warning-bg); color: var(--warning-text);
+}
+.scan-warning p { margin: 0 0 8px; }
+
 /* Result Cards */
 .result-card {
   margin-top: 16px; border-radius: var(--radius);

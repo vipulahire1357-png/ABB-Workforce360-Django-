@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="WIR_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="WIR_", env_file=ROOT / ".env", extra="ignore")
     database_url: str = f"sqlite:///{ROOT / 'data' / 'wir.sqlite3'}"
     upload_dir: Path = ROOT / "data" / "uploads" / "associates"
     visitor_upload_dir: Path = ROOT / "data" / "uploads" / "visitors"

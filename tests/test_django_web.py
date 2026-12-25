@@ -750,7 +750,10 @@ class DjangoWebAdapterTests(SimpleTestCase):
                 status="Active",
                 qr_credential_status="ACTIVE",
             )
-            token, token_hash, encrypted = issue_associate_qr_token(1)
+            from cryptography.fernet import Fernet
+
+            with patch("backend.config.settings.qr_encryption_key", Fernet.generate_key().decode()):
+                token, token_hash, encrypted = issue_associate_qr_token(1)
             secure_associate.qr_token_hash = token_hash
             secure_associate.qr_token_encrypted = encrypted
             secure_associate.qr_credential_version = 1

@@ -14,6 +14,7 @@ from backend.services.identity import (
     resolve_associate_qr,
     resolve_manual_exit_identity,
     safe_scanned_qr_reference,
+    unknown_qr_reference,
 )
 from backend.config import settings
 from backend.services.timezone import business_date_for, hour_label, site_tz, now_local
@@ -274,7 +275,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> ScanResu
         return _state_machine(db, visitor.visitor_id, "VISITOR", person, qr_code, scan_ts, event_date, operator_id)
 
     # --- Unknown ID ---
-    qr_reference = safe_scanned_qr_reference(qr_code)
+    qr_reference = unknown_qr_reference(qr_code)
     _record(
         db,
         event_date=event_date,

@@ -155,6 +155,7 @@ Use the same virtual-environment Python for every project command. If this comma
 
 ```sh
 # Windows PowerShell
+.\.venv\Scripts\python.exe manage.py migrate 
 .\.venv\Scripts\python.exe manage.py runserver
 
 # macOS or Linux

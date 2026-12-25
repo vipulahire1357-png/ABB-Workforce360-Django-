@@ -177,3 +177,11 @@ def safe_scanned_qr_reference(qr_code: str, *, associate_id: str | None = None) 
             digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return f"TOKEN-SHA256:{digest}"
     return normalized
+
+
+def unknown_qr_reference(qr_code: str) -> str:
+    """Bound unknown input without retaining a potentially reusable credential."""
+    normalized = qr_code.strip().upper()
+    if re.fullmatch(r"(?:REF-[A-F0-9]{32}|TOKEN-SHA256:[A-F0-9]{64})", normalized):
+        return normalized
+    return "REF-" + hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:32].upper()

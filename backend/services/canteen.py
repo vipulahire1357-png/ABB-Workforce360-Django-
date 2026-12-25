@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import Associate, Visitor, GateTransaction, CanteenTransaction
-from backend.services.identity import associate_identity_ids, resolve_associate_qr
+from backend.services.identity import associate_identity_ids, resolve_associate_qr, unknown_qr_reference
 from backend.services.timezone import now_local, site_tz
 
 # Meal schedule in IST (inclusive start and end)
@@ -133,7 +133,7 @@ def process_scan(db: Session, qr_code: str, operator_id: int | None) -> CanteenR
         if not visitor:
             _record(
                 db,
-                qr_code,
+                unknown_qr_reference(qr_code),
                 "UNKNOWN",
                 None,
                 business_date,
